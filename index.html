@@ -32,8 +32,19 @@
             .border, .border-b, .border-t, .border-l-4 { border-color: #000 !important; }
             th, td { border: 1px solid #000 !important; padding: 4px !important; }
             .page-break { page-break-after: always; }
+            .ledger-table-wrap { display: block !important; }
+            .ledger-cards { display: none !important; }
+            body.print-single > *:not(#single-print) { display: none !important; }
+            body.print-single #single-print { display: block !important; }
+            .cert { break-inside: avoid; page-break-inside: avoid; }
         }
         .print-only { display: none; }
+        #single-print { display: none; }
+        .cert-table th, .cert-table td { border: 1px solid #475569; padding: 6px 8px; vertical-align: top; }
+        .cert-table th { background: #f1f5f9; width: 7.5em; text-align: left; font-weight: 700; white-space: nowrap; }
+        .stamp-table th, .stamp-table td { border: 1px solid #475569; text-align: center; }
+        .stamp-table th { padding: 2px 4px; font-weight: 700; width: 4.5em; }
+        .stamp-table td { height: 4.2em; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans min-h-screen pb-12">
@@ -44,7 +55,7 @@
             <div class="flex items-center space-x-3">
                 <i class="fa-solid fa-book-bookmark text-2xl text-emerald-200"></i>
                 <div>
-                    <h1 id="app-name-header" class="text-xl font-bold tracking-wide">保護者役員会 現金出納帳</h1>
+                    <h1 class="text-xl font-bold tracking-wide">保護者役員会 現金出納帳</h1>
                     <p class="text-xs text-emerald-100">アカウント不要・スマホ完結</p>
                 </div>
             </div>
@@ -103,12 +114,16 @@
             <div id="balance-card" class="col-span-2 p-4 rounded-xl shadow-sm bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
                 <div class="flex items-center justify-between">
                     <div>
-                        <span class="text-xs text-emerald-100 font-bold block mb-1">現金残高 (手元現金)</span>
+                        <span class="text-xs text-emerald-100 font-bold block mb-1">現金残高（帳簿）</span>
                         <span id="stat-balance" class="text-2xl font-extrabold">¥0</span>
                     </div>
                     <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white">
                         <i class="fa-solid fa-wallet"></i>
                     </div>
+                </div>
+                <div id="adv-outstanding-row" class="hidden mt-3 pt-2 border-t border-white/30 grid grid-cols-2 gap-2 text-sm">
+                    <div><span id="adv-outstanding-label" class="text-xs text-emerald-100 block">うち仮払い中</span><strong id="stat-adv-outstanding">¥0</strong></div>
+                    <div><span class="text-xs text-emerald-100 block">手元にあるはずの現金</span><strong id="stat-real-cash">¥0</strong></div>
                 </div>
                 <div id="balance-warning" class="hidden mt-3 p-2.5 rounded-lg bg-white text-rose-700 text-xs font-bold leading-relaxed"></div>
                 <div id="bank-balance-row" class="hidden mt-3 pt-2 border-t border-white/30 grid grid-cols-2 gap-2 text-sm">
@@ -118,7 +133,7 @@
             </div>
         </div>
 
-        <p class="no-print -mt-4 mb-6 text-[11px] text-slate-500 leading-relaxed">※総入金額・総出金額は、仮払いの受け渡しや返金も含めた「お金の出入り」の合計です。決算用の収入・支出は「集計」タブをご覧ください。</p>
+        <p class="no-print -mt-4 mb-6 text-[11px] text-slate-500 leading-relaxed">※仮払いは、精算するまで出納帳に載りません。精算すると、精算した日付でレシートごとの明細が載ります。精算前の仮払い・返金待ちの金額は「うち仮払い中」に表示されます。</p>
 
         <!-- TAB 1: 出納帳 (Ledger) -->
         <section id="tab-content-ledger" class="space-y-6">
@@ -200,7 +215,7 @@
                             <option value="all">すべての科目</option>
                         </select>
 
-                        <button onclick="window.print()" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800 transition flex items-center gap-1">
+                        <button onclick="printPage()" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800 transition flex items-center gap-1">
                             <i class="fa-solid fa-print"></i>PDF保存・印刷
                         </button>
 
@@ -211,11 +226,13 @@
                 </div>
 
                 <div class="print-header print-only text-center mb-6 pt-2">
-                    <h1 id="app-name-print" class="text-2xl font-bold">保護者役員会 現金出納帳</h1>
+                    <h1 class="text-2xl font-bold">保護者役員会 現金出納帳</h1>
                     <p id="print-date" class="text-xs text-slate-600 mt-1"></p>
                 </div>
 
-                <div class="overflow-x-auto">
+                <div id="transaction-cards" class="md:hidden ledger-cards space-y-2 no-print"></div>
+
+                <div class="overflow-x-auto ledger-table-wrap hidden md:block">
                     <table class="w-full text-left border-collapse text-sm">
                         <thead>
                             <tr class="bg-slate-100 text-slate-600 border-b text-xs uppercase tracking-wider">
@@ -247,7 +264,7 @@
             <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
                 <h2 class="text-lg font-bold text-slate-800 border-b pb-3 mb-4 flex items-center justify-between">
                     <span class="flex items-center gap-2"><i class="fa-solid fa-chart-pie text-emerald-600"></i><span id="summary-title">科目別費用集計表</span></span>
-                    <button onclick="window.print()" class="no-print px-3 py-1 bg-slate-700 text-white rounded text-xs font-normal"><i class="fa-solid fa-print mr-1"></i>印刷</button>
+                    <button onclick="printPage()" class="no-print px-3 py-1 bg-slate-700 text-white rounded text-xs font-normal"><i class="fa-solid fa-print mr-1"></i>印刷</button>
                 </h2>
                 <p class="text-xs text-slate-500 mb-4 no-print">※仮払金の出金額そのものは除外し、精算が確定した「実際の使用費用」だけを科目ごとに集計しています（二重計上を防止）。</p>
 
@@ -300,7 +317,7 @@
                     <div class="flex items-center gap-2">
                         <label class="text-xs font-semibold text-slate-600">対象年月:</label>
                         <input type="month" id="voucher-month-filter" onchange="renderVoucherList()" class="px-3 py-1.5 border rounded-lg text-xs outline-none">
-                        <button onclick="window.print()" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800 transition flex items-center gap-1">
+                        <button onclick="printPage()" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800 transition flex items-center gap-1">
                             <i class="fa-solid fa-print"></i>証憑PDF保存・印刷
                         </button>
                     </div>
@@ -366,6 +383,8 @@
                     </div>
                 </div>
             </div>
+
+            <p class="no-print text-[11px] text-slate-500 leading-relaxed -mt-2">※仮払いは精算するまで出納帳に載りません。精算すると、精算した日付でレシートごとの明細が出納帳に載ります。レシートを紛失したときは、明細の「レシート紛失の証明書」から支払証明書を作れます。</p>
 
             <!-- Advances List -->
             <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
@@ -441,21 +460,6 @@
                             <i class="fa-solid fa-file-arrow-up"></i>バックアップから復元
                         </button>
                     </div>
-                </div>
-            </div>
-
-            <!-- アプリ名の設定 -->
-            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h2 class="text-lg font-bold text-slate-800 border-b pb-3 mb-2 flex items-center gap-2">
-                    <i class="fa-solid fa-signature text-emerald-600"></i>アプリ名（団体名）
-                </h2>
-                <p class="text-xs text-slate-500 mb-3">画面上部と印刷・PDFの見出し、保存するファイル名に使われます。設定はバックアップに含まれ、後任の方にも引き継がれます。</p>
-                <div class="flex gap-2">
-                    <input id="app-name-input" type="text" maxlength="30" placeholder="例: ○○小学校 保護者会 現金出納帳" class="flex-1 min-w-0 px-3 py-2 border rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500">
-                    <button type="button" onclick="saveAppName()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold whitespace-nowrap">保存</button>
-                </div>
-                <div class="mt-2 text-right">
-                    <button type="button" onclick="resetAppName()" class="text-xs text-slate-500 underline">最初の名前に戻す</button>
                 </div>
             </div>
 
@@ -690,6 +694,59 @@
         </div>
     </div>
 
+    <!-- Modal 5: 支払証明書（仮払いのレシート紛失）作成 -->
+    <div id="lost-modal" class="fixed inset-0 bg-black/70 hidden z-50 flex items-center justify-center p-4 no-print overflow-y-auto" onclick="closeLostModal()">
+        <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-2xl relative my-8" onclick="event.stopPropagation()">
+            <h3 class="font-bold text-base text-slate-800 border-b pb-2 mb-4 flex items-center gap-2">
+                <i class="fa-solid fa-file-signature text-amber-600"></i>支払証明書の作成（レシート紛失）
+            </h3>
+            <div id="lost-info" class="bg-slate-50 p-3 rounded-lg text-xs mb-4 border space-y-1 text-slate-700"></div>
+            <form id="lost-form" onsubmit="handleSaveLost(event)" class="space-y-3">
+                <input type="hidden" id="lost-adv-id">
+                <input type="hidden" id="lost-item-id">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">領収書・レシートがない理由 <span class="text-rose-500">*</span></label>
+                    <select id="lost-reason" onchange="toggleLostOther()" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                        <option value="領収書・レシートを紛失したため">紛失した</option>
+                        <option value="相手先より領収書・レシートが発行されなかったため">発行されなかった</option>
+                        <option value="その他">その他（自由記入）</option>
+                    </select>
+                </div>
+                <div id="lost-other-wrap" class="hidden">
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">理由（その他） <span class="text-rose-500">*</span></label>
+                    <input type="text" id="lost-other" maxlength="60" placeholder="例: 感熱紙の印字が消えて読めないため" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">申請者（実際に支払った人）</label>
+                    <input type="text" id="lost-applicant" maxlength="30" placeholder="例: 〇〇先生" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                    <p class="text-[10px] text-slate-400 mt-1">空欄にすると、印刷後に手書きで記入できます。</p>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t mt-4">
+                    <button type="button" onclick="closeLostModal()" class="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">キャンセル</button>
+                    <button type="submit" class="px-5 py-2 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700">支払証明書を作成</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal 6: 支払証明書の表示・印刷 -->
+    <div id="cert-view-modal" class="fixed inset-0 bg-black/70 hidden z-50 flex items-center justify-center p-4 no-print overflow-y-auto" onclick="closeCertView()">
+        <div class="bg-white rounded-xl max-w-xl w-full p-4 shadow-2xl relative my-8" onclick="event.stopPropagation()">
+            <input type="hidden" id="cert-view-id">
+            <div id="cert-view-body"></div>
+            <div class="flex flex-wrap justify-between items-center gap-2 pt-3 mt-3 border-t">
+                <button type="button" onclick="deleteCertificate()" class="px-3 py-1.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-100">削除して作り直す</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeCertView()" class="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">閉じる</button>
+                    <button type="button" onclick="printCertificate()" class="px-5 py-2 bg-slate-700 text-white rounded-lg text-xs font-semibold hover:bg-slate-800"><i class="fa-solid fa-print mr-1"></i>印刷・PDF保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 支払証明書を1枚だけ印刷するときに使う -->
+    <div id="single-print"></div>
+
     <!-- JavaScript Core -->
     <script>
         const DEFAULT_CATEGORIES = {
@@ -708,7 +765,7 @@
         let transactions = [];      // parents_association_ledger
         let advances = [];          // parents_association_advances
         let paymentVouchers = [];   // parents_association_vouchers
-        let settings = { fiscalStartMonth: 4, categories: null, appName: '' };  // parents_association_settings
+        let settings = { fiscalStartMonth: 4, categories: null };  // parents_association_settings
         let selectedFY = null;      // 表示中の年度（parents_association_selected_fy）
         const KEEP_YEARS = 5;       // 今年度＋過去5年度分を残す
 
@@ -752,7 +809,7 @@
             const set = new Set([currentFY()]);
             if (selectedFY !== null) set.add(selectedFY);
             getAllCashEvents().forEach(e => { const f = fyOf(e.date); if (f !== null) set.add(f); });
-            advances.forEach(a => (a.items || []).forEach(i => { const f = fyOf(i.date); if (f !== null) set.add(f); }));
+            advances.forEach(a => { const f = fyOf(settleDateOf(a)); if (f !== null) set.add(f); });
             return Array.from(set).sort((a, b) => b - a);
         }
 
@@ -993,7 +1050,8 @@ ${fyLabel(cutoff - 1)}以前の
 元に戻せません。バックアップは保存済みですか？`)) return;
             const ids = new Set(oldTx.map(t => t.id));
             transactions = transactions.filter(t => !ids.has(t.id));
-            paymentVouchers = paymentVouchers.filter(v => !ids.has(v.targetId));
+            const oldAdvIds = new Set(oldAdv.map(a => a.id));
+            paymentVouchers = paymentVouchers.filter(v => !ids.has(v.targetId) && !(v.advId && oldAdvIds.has(v.advId)));
             advances = advances.filter(a => oldAdv.indexOf(a) === -1);
             saveLocalData();
             if (selectedFY < cutoff) setSelectedFY(currentFY());
@@ -1019,7 +1077,6 @@ ${fyLabel(cutoff - 1)}以前の
             sm.value = settings.fiscalStartMonth;
 
             applyCategories();
-            applyAppName();
             updateCategoryOptions();
             renderCategorySettings();
             applyFYDefaults();
@@ -1190,6 +1247,65 @@ ${fyLabel(cutoff - 1)}以前の
             return events;
         }
 
+        /* --- 帳簿（出納帳）用の明細 ---
+           仮払いは精算するまで出納帳に載せず、精算したら「精算した日」付で
+           レシートごとの支出として載せる。仮払いの手渡し・返金・追加支給の行は出さない。
+           （手元現金の計算は getAllCashEvents のまま。差額が「うち仮払い中」） */
+        function escHtml(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        // 精算した日（精算前は null）。以前のデータで記録がないときは、明細の最後の日付で代用
+        function settleDateOf(adv) {
+            if (!adv || adv.status === 'unsettled') return null;
+            if (adv.settledDate) return adv.settledDate;
+            const ds = [adv.date].concat((adv.items || []).map(i => i.date)).filter(Boolean).sort();
+            return ds[ds.length - 1];
+        }
+
+        // この仮払いを「精算後にレシート明細で載せる」形で扱えるか
+        // 年度をまたいだ仮払い（前年度に渡して今年度に精算など）は、残高を合わせるため従来どおり手渡し・返金の行で載せる
+        function isBookStyle(adv) {
+            const fy = fyOf(adv.date);
+            const ds = [settleDateOf(adv), adv.refundReceivedDate, adv.cancelledRefundDate, adv.additionalPaidDate, adv.cancelledAdditionalDate].filter(Boolean);
+            if (ds.some(d => fyOf(d) !== fy)) return false;
+            if (adv.status === 'completed') return true;
+            return fy >= currentFY();
+        }
+
+        function getAllBookEvents() {
+            const bookAdv = new Set(advances.filter(isBookStyle).map(a => a.id));
+            const events = getAllCashEvents().filter(e => !(e.advId && bookAdv.has(e.advId)));
+            advances.forEach(adv => {
+                if (!bookAdv.has(adv.id) || adv.status === 'unsettled') return;
+                const d = settleDateOf(adv);
+                (adv.items || []).forEach(it => {
+                    events.push({
+                        id: `adv-item-${it.id}`,
+                        source: 'advance_item',
+                        advId: adv.id,
+                        itemId: it.id,
+                        date: d,
+                        type: 'expense',
+                        category: it.category || '雑費',
+                        description: `${it.description}${it.payee ? '（' + it.payee + '）' : ''}`,
+                        method: `現金・仮払精算（${adv.person} 様）`,
+                        account: '現金',
+                        amount: parseInt(it.amount, 10) || 0,
+                        receiptNo: it.receiptNo || '',
+                        photo: null
+                    });
+                });
+            });
+            const isCarry = e => (e.raw && e.raw.carryover) ? 1 : 0;
+            events.sort((a, b) => (new Date(a.date) - new Date(b.date)) || (isCarry(b) - isCarry(a)));
+            return events;
+        }
+
+        function getFYBookEvents(fy) {
+            return getAllBookEvents().filter(e => fyOf(e.date) === fy);
+        }
+
         // 指定した口座（'現金' / '銀行口座' / 'all'）の残高がいくら動くか
         function eventDelta(e, acct) {
             if (e.type === 'transfer') {
@@ -1324,8 +1440,11 @@ ${fyLabel(cutoff - 1)}以前の
             const filterCat = document.getElementById('filter-category').value;
 
             tbody.innerHTML = '';
+            const cardsBox = document.getElementById('transaction-cards');
+            cardsBox.innerHTML = '';
 
-            const events = getFYEvents(selectedFY);
+            const events = getFYBookEvents(selectedFY);     // 出納帳に表示する明細（帳簿）
+            const cashEvents = getFYEvents(selectedFY);     // 実際の現金の動き
             renderFYBar();
             renderCarryPreview();
             document.getElementById('print-date').textContent = `${fyLabel(selectedFY)}（${fmtDate(fyStartDate(selectedFY))}〜${fmtDate(fyEndDate(selectedFY))}）　作成日: ${new Date().toLocaleDateString('ja-JP')}`;
@@ -1340,7 +1459,15 @@ ${fyLabel(cutoff - 1)}以前の
             document.getElementById('stat-total').textContent = `¥${b.total.toLocaleString()}`;
             document.getElementById('bank-balance-row').classList.toggle('hidden', !b.hasBank);
 
-            const neg = scanNegatives(events);
+            // 帳簿の現金残高と、実際の手元現金の差 = 仮払い中・返金待ち（マイナスなら追加支給待ち）
+            const real = computeBalances(cashEvents, 'all');
+            const outstanding = b.cash - real.cash;
+            document.getElementById('adv-outstanding-row').classList.toggle('hidden', outstanding === 0);
+            document.getElementById('adv-outstanding-label').textContent = outstanding >= 0 ? 'うち仮払い中・返金待ち' : 'うち追加支給待ち（未払い）';
+            document.getElementById('stat-adv-outstanding').textContent = yen(Math.abs(outstanding));
+            document.getElementById('stat-real-cash').textContent = yen(real.cash);
+
+            const neg = scanNegatives(cashEvents);
             const warnLines = ['現金', '銀行口座'].filter(a => neg[a].first).map(a =>
                 `⚠ ${acctLabel(a)}が ${fmtDate(neg[a].first)} からマイナスになっています（最も低いとき −${Math.abs(neg[a].min).toLocaleString()}円）。`);
             const warnEl = document.getElementById('balance-warning');
@@ -1389,7 +1516,16 @@ ${fyLabel(cutoff - 1)}以前の
                 const hasVoucher = paymentVouchers.some(v => v.targetId === e.id);
 
                 let voucherBtn = '';
-                if (e.source === 'ledger') {
+                if (e.source === 'advance_item') {
+                    const cert = paymentVouchers.find(v => v.kind === 'lost_receipt' && v.targetId === e.itemId);
+                    if (e.receiptNo) {
+                        voucherBtn = `<span class="text-xs bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded font-bold border border-emerald-200">No.${escHtml(e.receiptNo)}</span>`;
+                    } else if (cert) {
+                        voucherBtn = `<button onclick="viewCertificate('${cert.id}')" class="text-xs bg-amber-50 text-amber-700 px-2 py-1 rounded font-bold border border-amber-200"><i class="fa-solid fa-file-signature mr-1"></i>支払証明書</button>`;
+                    } else {
+                        voucherBtn = `<button onclick="openLostModal('${e.advId}', '${e.itemId}')" class="text-xs text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded border border-amber-200"><i class="fa-solid fa-plus mr-1"></i>紛失証明書</button>`;
+                    }
+                } else if (e.source === 'ledger') {
                     if (e.raw && e.raw.receiptNo) {
                         voucherBtn = `<span class="text-xs bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded font-bold border border-emerald-200">No.${e.raw.receiptNo}</span>`;
                     } else if (e.photo) {
@@ -1428,6 +1564,34 @@ ${fyLabel(cutoff - 1)}以前の
                     <td class="py-3 px-3 text-center no-print">${deleteBtn}</td>
                 `;
                 tbody.appendChild(tr);
+
+                // スマホ用のカード表示
+                let sign = '', amtClass = 'text-slate-700';
+                if (isTransfer) {
+                    if (e.viewDelta > 0) { sign = '+'; amtClass = 'text-emerald-600'; }
+                    else if (e.viewDelta < 0) { sign = '−'; amtClass = 'text-rose-600'; }
+                } else if (isIncome) { sign = '+'; amtClass = 'text-emerald-600'; }
+                else { sign = '−'; amtClass = 'text-rose-600'; }
+                const card = document.createElement('div');
+                card.className = 'border border-slate-200 rounded-lg p-3 bg-white';
+                card.innerHTML = `
+                    <div class="flex justify-between items-start gap-3">
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                <span class="font-mono">${e.date}</span>
+                                <span class="inline-block px-1.5 py-0.5 rounded font-bold ${badgeClass}">${badgeText}</span>
+                                <span class="font-medium text-slate-600">${e.category}</span>
+                            </div>
+                            <div class="text-sm text-slate-800 mt-1 break-words">${e.description}</div>
+                            <div class="text-[11px] text-slate-400 mt-0.5">${methodNote}</div>
+                        </div>
+                        <div class="text-right flex-shrink-0">
+                            <div class="font-mono font-bold ${amtClass}">${sign}${amt}</div>
+                            <div class="text-[11px] text-slate-500 font-mono mt-0.5">残高 ¥${e.runningBalance.toLocaleString()}</div>
+                        </div>
+                    </div>
+                    <div class="flex justify-end items-center gap-2 mt-2">${voucherBtn}${deleteBtn}</div>`;
+                cardsBox.appendChild(card);
             });
         }
 
@@ -1472,8 +1636,8 @@ ${fyLabel(cutoff - 1)}以前の
             // 2. Confirmed Settlement Usage Items (仮払使用明細・正式費用)
             advances.forEach(adv => {
                 if (adv.status === 'refund_pending' || adv.status === 'additional_pending' || adv.status === 'completed') {
-                    if (adv.items && adv.items.length > 0) {
-                        adv.items.filter(item => fyOf(item.date) === selectedFY).forEach(item => {
+                    if (adv.items && adv.items.length > 0 && fyOf(settleDateOf(adv)) === selectedFY) {
+                        adv.items.forEach(item => {
                             const cat = item.category || '雑費';
                             const amt = parseInt(item.amount, 10) || 0;
                             categoryTotals[cat] = (categoryTotals[cat] || 0) + amt;
@@ -1495,7 +1659,7 @@ ${fyLabel(cutoff - 1)}以前の
             });
             advances.forEach(adv => (adv.items || []).forEach(item => {
                 const c = item.category || '雑費';
-                if (fyOf(item.date) === selectedFY && expenseCats.indexOf(c) === -1 && incomeCats.indexOf(c) === -1) expenseCats.push(c);
+                if (fyOf(settleDateOf(adv)) === selectedFY && expenseCats.indexOf(c) === -1 && incomeCats.indexOf(c) === -1) expenseCats.push(c);
             }));
             const catLabel = (cat, list) => (CATEGORIES[list].indexOf(cat) === -1) ? `${cat} <span class="text-[10px] text-slate-400">（一覧にない科目）</span>` : cat;
 
@@ -1651,12 +1815,23 @@ ${fyLabel(cutoff - 1)}以前の
                     itemsSummaryHtml = `
                         <div class="mt-2 text-xs bg-white p-2.5 rounded-lg border divide-y divide-slate-100">
                             <strong class="block text-slate-600 mb-1">使用明細 (合計 ¥${adv.totalUsed.toLocaleString()}):</strong>
-                            ${adv.items.map(it => `
-                                <div class="py-1 flex justify-between items-center text-slate-700">
-                                    <span>${it.date} [${it.category}] ${it.description} (${it.payee || ''})${it.receiptNo ? ' No.' + it.receiptNo : ''}</span>
-                                    <span class="font-mono font-medium">¥${parseInt(it.amount, 10).toLocaleString()}</span>
-                                </div>
-                            `).join('')}
+                            ${adv.items.map(it => {
+                                const cert = paymentVouchers.find(v => v.kind === 'lost_receipt' && v.targetId === it.id);
+                                let certBtn = '';
+                                if (cert) {
+                                    certBtn = `<button onclick="viewCertificate('${cert.id}')" class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-200"><i class="fa-solid fa-file-signature mr-1"></i>支払証明書あり（見る・印刷）</button>`;
+                                } else if (!it.receiptNo) {
+                                    certBtn = `<button onclick="openLostModal('${adv.id}', '${it.id}')" class="px-2 py-0.5 rounded bg-white text-amber-700 border border-amber-300 hover:bg-amber-50"><i class="fa-solid fa-plus mr-1"></i>レシート紛失の証明書</button>`;
+                                }
+                                return `
+                                <div class="py-1.5 text-slate-700">
+                                    <div class="flex justify-between items-center gap-2">
+                                        <span>${it.date} [${it.category}] ${it.description} (${it.payee || ''})${it.receiptNo ? ' No.' + it.receiptNo : ''}</span>
+                                        <span class="font-mono font-medium">¥${parseInt(it.amount, 10).toLocaleString()}</span>
+                                    </div>
+                                    ${certBtn ? `<div class="mt-1 text-right text-[11px] no-print">${certBtn}</div>` : ''}
+                                </div>`;
+                            }).join('')}
                         </div>
                     `;
                 }
@@ -1834,6 +2009,7 @@ ${fyLabel(cutoff - 1)}以前の
 
             adv.items = items;
             adv.totalUsed = totalUsed;
+            adv.settledDate = todayStr();   // 出納帳にはこの日付でレシート明細が載る
 
             const diff = totalUsed - adv.amount;
 
@@ -1890,8 +2066,10 @@ ${fyLabel(cutoff - 1)}以前の
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
 
-            if (confirm('精算を取り消しますか？\n\n登録された使用明細の正式費用確定が削除され、状態が「未精算」に戻ります。（※最初の仮払手渡し金は保持されます）')) {
+            if (confirm('精算を取り消しますか？\n\n登録された使用明細の正式費用確定が削除され、状態が「未精算」に戻ります。（※最初の仮払手渡し金は保持されます）\n※この仮払いで作った支払証明書も削除されます。')) {
                 adv.status = 'unsettled';
+                adv.settledDate = null;
+                paymentVouchers = paymentVouchers.filter(v => v.advId !== adv.id);
                 adv.items = [];
                 adv.totalUsed = 0;
                 adv.refundAmount = 0;
@@ -2030,7 +2208,7 @@ ${fyLabel(cutoff - 1)}以前の
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
 
-            const reason = prompt('【確認】現金受渡しを含めて精算を取り消します。\n現金の調整を行うための理由を入力してください:');
+            const reason = prompt('【確認】現金受渡しを含めて精算を取り消します。\n（この仮払いで作った支払証明書も削除されます）\n現金の調整を行うための理由を入力してください:');
             if (reason === null) return;
 
             const today = todayStr();
@@ -2061,6 +2239,8 @@ ${fyLabel(cutoff - 1)}以前の
             });
 
             adv.status = 'unsettled';
+            adv.settledDate = null;
+            paymentVouchers = paymentVouchers.filter(v => v.advId !== adv.id);
             adv.items = [];
             adv.totalUsed = 0;
             adv.refundAmount = 0;
@@ -2177,10 +2357,60 @@ ${fyLabel(cutoff - 1)}以前の
             // Filter ledger transactions for chosen month (Only expense items require vouchers/receipts)
             const filteredLedger = transactions.filter(t => t.date.startsWith(monthFilter) && t.type === 'expense');
 
-            if (filteredLedger.length === 0) {
+            // 仮払いの精算明細（精算した日の月に表示）
+            const advItems = [];
+            advances.forEach(adv => {
+                const d = settleDateOf(adv);
+                if (!d || !d.startsWith(monthFilter)) return;
+                (adv.items || []).forEach(it => advItems.push({ adv, it, d }));
+            });
+
+            if (filteredLedger.length === 0 && advItems.length === 0) {
                 container.innerHTML = '<p class="text-center text-slate-400 py-12 text-sm">該当する月の支出（証憑・出金伝票）はありません。</p>';
                 return;
             }
+
+            advItems.forEach(({ adv, it, d }) => {
+                const cert = paymentVouchers.find(v => v.kind === 'lost_receipt' && v.targetId === it.id);
+                const div = document.createElement('div');
+                div.className = 'border rounded-xl p-4 bg-white space-y-3 page-break';
+                let badge, detail;
+                if (it.receiptNo) {
+                    badge = `<span class="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full">🧾 証憑 No.${escHtml(it.receiptNo)}</span>`;
+                    detail = `<div class="mt-2 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800 font-semibold">領収書原本 No.${escHtml(it.receiptNo)}（紙で保管）</div>`;
+                } else if (cert) {
+                    badge = '<span class="bg-amber-100 text-amber-800 text-xs font-bold px-2.5 py-0.5 rounded-full">🟢 支払証明書あり</span>';
+                    detail = `<div class="mt-2">${lostCertHtml(cert)}</div>
+                        <div class="mt-2 text-right no-print"><button onclick="viewCertificate('${cert.id}')" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-bold"><i class="fa-solid fa-print mr-1"></i>この証明書だけ印刷</button></div>`;
+                } else {
+                    badge = '<span class="bg-slate-100 text-slate-600 text-xs font-bold px-2.5 py-0.5 rounded-full">⚪ 証憑番号なし</span>';
+                    detail = `
+                        <div class="mt-3 p-3 bg-amber-50/80 border border-amber-200 rounded-lg flex flex-wrap items-center justify-between gap-2 no-print">
+                            <div class="flex items-center gap-2 text-amber-800 text-xs font-semibold">
+                                <i class="fa-solid fa-triangle-exclamation text-amber-600"></i>
+                                <span>証憑番号なし ・ レシートを紛失した場合は支払証明書を作成</span>
+                            </div>
+                            <button onclick="openLostModal('${adv.id}', '${it.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 shadow-sm">
+                                <i class="fa-solid fa-file-signature"></i>支払証明書を作成
+                            </button>
+                        </div>
+                        <div class="print-only text-xs text-slate-400 italic mt-2">※証憑番号・支払証明書未登録</div>`;
+                }
+                div.innerHTML = `
+                    <div class="flex justify-between items-start border-b pb-2">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-2 mb-1">
+                                <span class="text-xs font-mono text-slate-500">${d}</span>
+                                ${badge}
+                            </div>
+                            <h4 class="font-bold text-slate-800 text-sm">[${it.category}] ${it.description}${it.payee ? '（' + it.payee + '）' : ''}</h4>
+                            <p class="text-[11px] text-slate-500">仮払精算：${adv.person} 様（${adv.purpose}）・支払日 ${it.date}</p>
+                        </div>
+                        <span class="text-base font-mono font-bold text-slate-800">¥${(parseInt(it.amount, 10) || 0).toLocaleString()}</span>
+                    </div>
+                    ${detail}`;
+                container.appendChild(div);
+            });
 
             // Render monthly summary list
             filteredLedger.forEach(t => {
@@ -2270,6 +2500,139 @@ ${fyLabel(cutoff - 1)}以前の
             });
         }
 
+        /* --- 支払証明書（仮払いのレシート紛失） --- */
+        function openLostModal(advId, itemId) {
+            const adv = advances.find(a => a.id === advId);
+            const it = adv && (adv.items || []).find(i => i.id === itemId);
+            if (!it) return;
+            const existing = paymentVouchers.find(v => v.kind === 'lost_receipt' && v.targetId === itemId);
+            if (existing) { viewCertificate(existing.id); return; }
+
+            document.getElementById('lost-adv-id').value = advId;
+            document.getElementById('lost-item-id').value = itemId;
+            document.getElementById('lost-info').innerHTML = `
+                <div>支払日: <strong>${fmtDate(it.date)}</strong></div>
+                <div>支払先: <strong>${escHtml(it.payee || '（未入力）')}</strong></div>
+                <div>内容: <strong>${escHtml(it.description)}</strong>（${escHtml(it.category)}）</div>
+                <div>金額: <strong class="text-emerald-700">${yen(it.amount)}</strong></div>
+                <div class="pt-1 border-t mt-1 text-slate-500">仮払い: ${fmtDate(adv.date)} ${escHtml(adv.person)} 様（${escHtml(adv.purpose)}）</div>`;
+            document.getElementById('lost-reason').value = '領収書・レシートを紛失したため';
+            document.getElementById('lost-other').value = '';
+            document.getElementById('lost-applicant').value = adv.person || '';
+            toggleLostOther();
+            document.getElementById('lost-modal').classList.remove('hidden');
+        }
+
+        function closeLostModal() {
+            document.getElementById('lost-modal').classList.add('hidden');
+        }
+
+        function toggleLostOther() {
+            const other = document.getElementById('lost-reason').value === 'その他';
+            document.getElementById('lost-other-wrap').classList.toggle('hidden', !other);
+            document.getElementById('lost-other').required = other;
+        }
+
+        function handleSaveLost(event) {
+            event.preventDefault();
+            const advId = document.getElementById('lost-adv-id').value;
+            const itemId = document.getElementById('lost-item-id').value;
+            if (paymentVouchers.some(v => v.kind === 'lost_receipt' && v.targetId === itemId)) {
+                alert('この明細には既に支払証明書が作成されています。');
+                closeLostModal();
+                return;
+            }
+            const reason = document.getElementById('lost-reason').value;
+            const cert = {
+                id: Date.now().toString(),
+                kind: 'lost_receipt',
+                voucherNo: `L-${Date.now().toString().slice(-6)}`,
+                targetId: itemId,
+                targetType: 'advance_item',
+                advId,
+                reason,
+                reasonDetail: reason === 'その他' ? document.getElementById('lost-other').value.trim() : '',
+                applicant: document.getElementById('lost-applicant').value.trim(),
+                createdAt: todayStr()
+            };
+            paymentVouchers.push(cert);
+            saveLocalData();
+            closeLostModal();
+            renderAll();
+            viewCertificate(cert.id);
+        }
+
+        // 支払証明書の中身（画面表示・印刷で共通）
+        function lostCertHtml(v) {
+            const adv = advances.find(a => a.id === v.advId);
+            const it = adv && (adv.items || []).find(i => i.id === v.targetId);
+            if (!it) return '<p class="text-xs text-slate-400">対象の明細が見つかりません。</p>';
+            const reason = v.reason === 'その他' ? (v.reasonDetail || 'その他') : v.reason;
+            const blankLine = '<span style="display:inline-block;min-width:11em;border-bottom:1px solid #475569;">&nbsp;</span>';
+            return `
+                <div class="cert border-2 border-slate-400 rounded-lg p-4 bg-white text-slate-800">
+                    <div class="text-center font-bold text-lg tracking-widest">支 払 証 明 書</div>
+                    <div class="text-center text-[11px] text-slate-500 mb-3">（領収書・レシートがない支出の証明）</div>
+                    <div class="flex justify-between text-[11px] text-slate-600 mb-3">
+                        <span>No. ${escHtml(v.voucherNo)}</span>
+                        <span>作成日: ${fmtDate(v.createdAt)}</span>
+                    </div>
+                    <p class="text-xs mb-3 leading-relaxed">保護者役員会 会長 様<br>下記の支出について、領収書・レシートがないため、支払ったことに相違ないことを証明します。</p>
+                    <table class="cert-table w-full text-xs border-collapse">
+                        <tr><th>支払日</th><td>${fmtDate(it.date)}</td></tr>
+                        <tr><th>支払先</th><td>${escHtml(it.payee || '')}</td></tr>
+                        <tr><th>内容</th><td>${escHtml(it.description)}</td></tr>
+                        <tr><th>勘定科目</th><td>${escHtml(it.category)}</td></tr>
+                        <tr><th>金額</th><td class="font-bold text-sm">${yen(it.amount)}</td></tr>
+                        <tr><th>仮払い</th><td>${fmtDate(adv.date)}　${escHtml(adv.person)} 様<br>${escHtml(adv.purpose)}（仮払額 ${yen(adv.amount)}）</td></tr>
+                        <tr><th>理由</th><td>${escHtml(reason)}</td></tr>
+                    </table>
+                    <div class="mt-4 text-xs">申請者（支払った人）: ${v.applicant ? `<span style="display:inline-block;min-width:11em;border-bottom:1px solid #475569;">${escHtml(v.applicant)}</span>` : blankLine}　㊞</div>
+                    <div class="mt-4 flex justify-end">
+                        <table class="stamp-table text-[11px] border-collapse">
+                            <tr><th>会長</th><th>監査</th><th>&nbsp;</th></tr>
+                            <tr><td></td><td></td><td></td></tr>
+                        </table>
+                    </div>
+                </div>`;
+        }
+
+        function viewCertificate(id) {
+            const v = paymentVouchers.find(x => x.id === id);
+            if (!v) return;
+            document.getElementById('cert-view-id').value = id;
+            document.getElementById('cert-view-body').innerHTML = lostCertHtml(v);
+            document.getElementById('cert-view-modal').classList.remove('hidden');
+        }
+
+        function closeCertView() {
+            document.getElementById('cert-view-modal').classList.add('hidden');
+        }
+
+        function deleteCertificate() {
+            const id = document.getElementById('cert-view-id').value;
+            if (!confirm('この支払証明書を削除しますか？\n（削除後、同じ明細からもう一度作成できます）')) return;
+            paymentVouchers = paymentVouchers.filter(v => v.id !== id);
+            saveLocalData();
+            closeCertView();
+            renderAll();
+        }
+
+        // 支払証明書を1枚だけ印刷する
+        function printCertificate() {
+            const v = paymentVouchers.find(x => x.id === document.getElementById('cert-view-id').value);
+            if (!v) return;
+            document.getElementById('single-print').innerHTML = lostCertHtml(v);
+            document.body.classList.add('print-single');
+            window.print();
+        }
+        // ふつうの印刷（出納帳・集計・証憑一覧）
+        function printPage() {
+            document.body.classList.remove('print-single');
+            window.print();
+        }
+        window.addEventListener('afterprint', () => document.body.classList.remove('print-single'));
+
         /* --- Modals --- */
         function openImageModal(photoUrl, title) {
             document.getElementById('modal-image').src = photoUrl;
@@ -2329,39 +2692,7 @@ ${fyLabel(cutoff - 1)}以前の
                 const exp = clean(s.categories.expense).filter(n => inc.indexOf(n) === -1);
                 if (exp.length > 0) settings.categories = { income: inc, expense: exp };
             }
-            if (s && typeof s.appName === 'string') {
-                const n = s.appName.trim().slice(0, 30);
-                settings.appName = /[<>`\\]/.test(n) ? '' : n;
-            }
             applyCategories();
-            applyAppName();
-        }
-
-        /* --- アプリ名の設定 --- */
-        const DEFAULT_APP_NAME = '保護者役員会 現金出納帳';
-        function appName() { return settings.appName || DEFAULT_APP_NAME; }
-        function fileSafeAppName() { return appName().replace(/[\\/:*?"<>|\s]+/g, '_'); }
-        function applyAppName() {
-            const n = appName();
-            document.title = n;
-            const h = document.getElementById('app-name-header'); if (h) h.textContent = n;
-            const pr = document.getElementById('app-name-print'); if (pr) pr.textContent = n;
-            const inp = document.getElementById('app-name-input'); if (inp) inp.value = settings.appName;
-        }
-        function saveAppName() {
-            const n = document.getElementById('app-name-input').value.trim();
-            if (n.length > 30) { alert('アプリ名は30文字以内にしてください。'); return; }
-            if (/[<>`\\]/.test(n)) { alert('アプリ名に < > ` \\ は使えません。'); return; }
-            settings.appName = (n === DEFAULT_APP_NAME) ? '' : n;
-            saveLocalData();
-            applyAppName();
-            alert(`アプリ名を「${appName()}」にしました。`);
-        }
-        function resetAppName() {
-            if (!confirm(`アプリ名を最初の「${DEFAULT_APP_NAME}」に戻しますか？`)) return;
-            settings.appName = '';
-            saveLocalData();
-            applyAppName();
         }
 
         /* --- 勘定科目の設定 --- */
@@ -2499,7 +2830,7 @@ ${fyLabel(cutoff - 1)}以前の
                 const downloadAnchor = document.createElement('a');
                 const today = todayStr();
                 downloadAnchor.href = url;
-                downloadAnchor.download = `${fileSafeAppName()}_全バックアップ_${today}.json`;
+                downloadAnchor.download = `保護者会出納帳_全バックアップ_${today}.json`;
 
                 document.body.appendChild(downloadAnchor);
                 downloadAnchor.click();
@@ -2564,7 +2895,7 @@ ${fyLabel(cutoff - 1)}以前の
         }
 
         function exportToCSV() {
-            const events = getFYEvents(selectedFY);
+            const events = getFYBookEvents(selectedFY);
             if (events.length === 0) {
                 alert('出力するデータがありません。');
                 return;
@@ -2577,7 +2908,7 @@ ${fyLabel(cutoff - 1)}以前の
             events.forEach(e => {
                 const isIncome = e.type === 'income';
                 const isTransfer = e.type === 'transfer';
-                const receiptNo = (e.raw && e.raw.receiptNo) ? e.raw.receiptNo : '';
+                const receiptNo = (e.raw && e.raw.receiptNo) ? e.raw.receiptNo : (e.receiptNo || '');
                 const row = [
                     q(e.date),
                     q(isTransfer ? '資金移動' : isIncome ? '収入' : '支出'),
@@ -2599,7 +2930,7 @@ ${fyLabel(cutoff - 1)}以前の
             const link = document.createElement("a");
             const today = todayStr();
             link.setAttribute("href", url);
-            link.setAttribute("download", `${fileSafeAppName()}_${fyLabel(selectedFY)}_${today}.csv`);
+            link.setAttribute("download", `保護者会現金出納帳_${fyLabel(selectedFY)}_${today}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
