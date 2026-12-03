@@ -655,10 +655,10 @@
         <div class="bg-white rounded-xl max-w-2xl w-full p-5 shadow-2xl relative my-8" onclick="event.stopPropagation()">
             <h3 class="font-bold text-base text-slate-800 border-b pb-2 mb-3 flex items-center justify-between">
                 <span class="flex items-center gap-2"><i class="fa-solid fa-pen text-amber-600"></i>精算内容の確認・費用内訳訂正</span>
-                <span class="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-medium">🟢 精算済み</span>
+                <span id="edit-settle-badge" class="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-medium">🟢 精算済み</span>
             </h3>
 
-            <p class="text-xs text-slate-500 mb-3">※勘定科目や摘要の訂正を行えます。総額の変更等で現金返金・追加支給の手渡し額自体を直す場合は「精算・現金受渡しを取り消す」を実行してください。</p>
+            <p class="text-xs text-slate-500 mb-3">※勘定科目や摘要の訂正、明細の削除ができます。明細を削除すると使用額が変わり、差額（追加の返金・追加支給）が自動で計算されます。金額を直したいときは、その明細を削除してから「精算・現金受渡しを取り消す」でやり直すか、通常の出納帳に入力してください。</p>
 
             <form id="edit-settle-form" onsubmit="handleSaveEditedSettle(event)" class="space-y-4">
                 <input type="hidden" id="edit-settle-adv-id">
@@ -1030,6 +1030,7 @@ ${fyLabel(fromFY)}のデータは、画面上の「表示する年度」から�
         function advanceDates(a) {
             const ds = [a.date, a.refundReceivedDate, a.cancelledRefundDate, a.additionalPaidDate, a.cancelledAdditionalDate];
             (a.items || []).forEach(i => ds.push(i.date));
+            (a.adjustments || []).forEach(j => ds.push(j.date));
             return ds.filter(Boolean);
         }
 
@@ -1235,6 +1236,23 @@ ${fyLabel(cutoff - 1)}以前の
                         photo: null
                     });
                 }
+
+                // Event D: 精算後に明細を削除したときの差額の受け渡し（+ 受け取り / − 渡した）
+                (adv.adjustments || []).forEach(aj => {
+                    if (!aj.amount) return;
+                    events.push({
+                        id: `adv-adj-${aj.id}`,
+                        source: 'advance_adjust',
+                        advId: adv.id,
+                        date: aj.date,
+                        type: aj.amount > 0 ? 'income' : 'expense',
+                        category: '仮払精算調整',
+                        description: `【仮払精算調整】${adv.person} 様 ${aj.note || ''}`,
+                        method: '現金',
+                        amount: Math.abs(aj.amount),
+                        photo: null
+                    });
+                });
             });
 
             // 仮払関連の現金移動はすべて「現金」
@@ -1263,11 +1281,28 @@ ${fyLabel(cutoff - 1)}以前の
             return ds[ds.length - 1];
         }
 
+        // すでに受け渡しが済んだ金額（+ 受け取った / − 渡した）
+        function settledNetOf(adv) {
+            let n = 0;
+            if (adv.refundReceivedDate && !adv.cancelledRefundDate) n += adv.refundAmount || 0;
+            if (adv.additionalPaidDate && !adv.cancelledAdditionalDate) n -= adv.additionalAmount || 0;
+            (adv.adjustments || []).forEach(j => { n += j.amount || 0; });
+            return n;
+        }
+        // 返金待ち・追加支給待ちの金額
+        function pendingRefundOf(adv) {
+            return adv.pendingAdjustment > 0 ? adv.pendingAdjustment : (adv.refundAmount || 0);
+        }
+        function pendingAdditionalOf(adv) {
+            return adv.pendingAdjustment < 0 ? -adv.pendingAdjustment : (adv.additionalAmount || 0);
+        }
+
         // この仮払いを「精算後にレシート明細で載せる」形で扱えるか
         // 年度をまたいだ仮払い（前年度に渡して今年度に精算など）は、残高を合わせるため従来どおり手渡し・返金の行で載せる
         function isBookStyle(adv) {
             const fy = fyOf(adv.date);
-            const ds = [settleDateOf(adv), adv.refundReceivedDate, adv.cancelledRefundDate, adv.additionalPaidDate, adv.cancelledAdditionalDate].filter(Boolean);
+            const ds = [settleDateOf(adv), adv.refundReceivedDate, adv.cancelledRefundDate, adv.additionalPaidDate, adv.cancelledAdditionalDate]
+                .concat((adv.adjustments || []).map(j => j.date)).filter(Boolean);
             if (ds.some(d => fyOf(d) !== fy)) return false;
             if (adv.status === 'completed') return true;
             return fy >= currentFY();
@@ -1739,10 +1774,10 @@ ${fyLabel(cutoff - 1)}以前の
                     unsettledTotal += adv.amount;
                 } else if (adv.status === 'refund_pending') {
                     refundCount++;
-                    refundTotal += adv.refundAmount || 0;
+                    refundTotal += pendingRefundOf(adv);
                 } else if (adv.status === 'additional_pending') {
                     addCount++;
-                    addTotal += adv.additionalAmount || 0;
+                    addTotal += pendingAdditionalOf(adv);
                 }
             });
 
@@ -1779,9 +1814,12 @@ ${fyLabel(cutoff - 1)}以前の
                 } else if (adv.status === 'refund_pending') {
                     actionArea = `
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-xs text-rose-700 font-bold">返金予定: ¥${adv.refundAmount.toLocaleString()}</span>
+                            <span class="text-xs text-rose-700 font-bold">返金予定: ¥${pendingRefundOf(adv).toLocaleString()}${adv.pendingAdjustment ? '（明細削除による差額）' : ''}</span>
                             <button onclick="confirmRefundReceived('${adv.id}')" class="px-4 py-1.5 bg-rose-600 text-white text-xs font-bold rounded-lg hover:bg-rose-700">
-                                <i class="fa-solid fa-hand-holding-hand mr-1"></i>${adv.refundAmount.toLocaleString()}円を受け取りました
+                                <i class="fa-solid fa-hand-holding-hand mr-1"></i>${pendingRefundOf(adv).toLocaleString()}円を受け取りました
+                            </button>
+                            <button onclick="openEditSettleModal('${adv.id}')" class="px-3 py-1.5 bg-slate-200 text-slate-700 text-xs rounded-lg hover:bg-slate-300">
+                                内訳の訂正・削除
                             </button>
                             <button onclick="cancelSettlementPrompt('${adv.id}')" class="px-3 py-1.5 border border-slate-300 text-slate-600 text-xs rounded-lg hover:bg-slate-100">
                                 精算を取り消す
@@ -1791,9 +1829,12 @@ ${fyLabel(cutoff - 1)}以前の
                 } else if (adv.status === 'additional_pending') {
                     actionArea = `
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-xs text-rose-700 font-bold">追加支給: ¥${adv.additionalAmount.toLocaleString()}</span>
+                            <span class="text-xs text-rose-700 font-bold">追加支給: ¥${pendingAdditionalOf(adv).toLocaleString()}${adv.pendingAdjustment ? '（明細削除による差額）' : ''}</span>
                             <button onclick="confirmAdditionalPaid('${adv.id}')" class="px-4 py-1.5 bg-rose-600 text-white text-xs font-bold rounded-lg hover:bg-rose-700">
-                                <i class="fa-solid fa-hand-holding-dollar mr-1"></i>${adv.additionalAmount.toLocaleString()}円を渡しました
+                                <i class="fa-solid fa-hand-holding-dollar mr-1"></i>${pendingAdditionalOf(adv).toLocaleString()}円を渡しました
+                            </button>
+                            <button onclick="openEditSettleModal('${adv.id}')" class="px-3 py-1.5 bg-slate-200 text-slate-700 text-xs rounded-lg hover:bg-slate-300">
+                                内訳の訂正・削除
                             </button>
                             <button onclick="cancelSettlementPrompt('${adv.id}')" class="px-3 py-1.5 border border-slate-300 text-slate-600 text-xs rounded-lg hover:bg-slate-100">
                                 精算を取り消す
@@ -1804,7 +1845,7 @@ ${fyLabel(cutoff - 1)}以前の
                     actionArea = `
                         <div class="flex items-center gap-2">
                             <button onclick="openEditSettleModal('${adv.id}')" class="px-3 py-1.5 bg-slate-200 text-slate-700 text-xs font-bold rounded-lg hover:bg-slate-300">
-                                精算内容を見る・費用内訳訂正
+                                精算内容を見る・内訳の訂正・削除
                             </button>
                         </div>
                     `;
@@ -2037,29 +2078,71 @@ ${fyLabel(cutoff - 1)}以前の
         function confirmRefundReceived(advId) {
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
+            const amt = pendingRefundOf(adv);
 
-            if (confirm(`【現金確認】\n${adv.person} 様より返金分 ${adv.refundAmount.toLocaleString()}円 を受け取りましたか？\n（手元現金残高に加算されます）`)) {
+            if (confirm(`【現金確認】\n${adv.person} 様より返金分 ${amt.toLocaleString()}円 を受け取りましたか？\n（手元現金残高に加算されます）`)) {
+                if (adv.pendingAdjustment > 0) {
+                    // 明細削除による差額の受け取り（前の返金の記録は残す）
+                    if (!adv.adjustments) adv.adjustments = [];
+                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: amt, note: '明細削除による差額の返金受領' });
+                    adv.pendingAdjustment = 0;
+                } else {
+                    adv.refundReceivedDate = todayStr();
+                    adv.cancelledRefundDate = null;
+                }
                 adv.status = 'completed';
-                adv.refundReceivedDate = todayStr();
-                adv.cancelledRefundDate = null;
                 saveLocalData();
-                renderAdvancesList();
-                renderTransactions();
+                renderAll();
             }
         }
 
         function confirmAdditionalPaid(advId) {
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
+            const amt = pendingAdditionalOf(adv);
 
-            if (confirm(`【現金確認】\n${adv.person} 様へ不足分 ${adv.additionalAmount.toLocaleString()}円 を渡しましたか？\n（手元現金残高から減算されます）`)) {
+            if (confirm(`【現金確認】\n${adv.person} 様へ不足分 ${amt.toLocaleString()}円 を渡しましたか？\n（手元現金残高から減算されます）`)) {
+                if (adv.pendingAdjustment < 0) {
+                    if (!adv.adjustments) adv.adjustments = [];
+                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: -amt, note: '明細削除による差額の追加支給' });
+                    adv.pendingAdjustment = 0;
+                } else {
+                    adv.additionalPaidDate = todayStr();
+                    adv.cancelledAdditionalDate = null;
+                }
                 adv.status = 'completed';
-                adv.additionalPaidDate = todayStr();
-                adv.cancelledAdditionalDate = null;
                 saveLocalData();
-                renderAdvancesList();
-                renderTransactions();
+                renderAll();
             }
+        }
+
+        // 精算を取り消して「未精算」に戻す。受け渡し済みの現金は打ち消しの記録を残す
+        function resetSettlement(adv, reason, action) {
+            const today = todayStr();
+            if (adv.refundReceivedDate && !adv.cancelledRefundDate) adv.cancelledRefundDate = today;
+            if (adv.additionalPaidDate && !adv.cancelledAdditionalDate) adv.cancelledAdditionalDate = today;
+            const adjNet = (adv.adjustments || []).reduce((s, j) => s + (j.amount || 0), 0);
+            if (adjNet !== 0) {
+                adv.adjustments.push({ id: Date.now().toString() + 'c', date: today, amount: -adjNet, note: '精算取り消しによる調整' });
+            }
+            if (!adv.history) adv.history = [];
+            adv.history.push({
+                date: new Date().toLocaleString('ja-JP'),
+                action,
+                before: (adv.items || []).map(item => ({ date: item.date, category: item.category, amount: item.amount, payee: item.payee || '', description: item.description })),
+                after: [],
+                reason: reason || '理由未入力'
+            });
+            adv.status = 'unsettled';
+            adv.settledDate = null;
+            adv.pendingAdjustment = 0;
+            paymentVouchers = paymentVouchers.filter(v => v.advId !== adv.id);
+            adv.items = [];
+            adv.totalUsed = 0;
+            adv.refundAmount = 0;
+            adv.additionalAmount = 0;
+            saveLocalData();
+            renderAll();
         }
 
         function cancelSettlementPrompt(advId) {
@@ -2067,38 +2150,33 @@ ${fyLabel(cutoff - 1)}以前の
             if (!adv) return;
 
             if (confirm('精算を取り消しますか？\n\n登録された使用明細の正式費用確定が削除され、状態が「未精算」に戻ります。（※最初の仮払手渡し金は保持されます）\n※この仮払いで作った支払証明書も削除されます。')) {
-                adv.status = 'unsettled';
-                adv.settledDate = null;
-                paymentVouchers = paymentVouchers.filter(v => v.advId !== adv.id);
-                adv.items = [];
-                adv.totalUsed = 0;
-                adv.refundAmount = 0;
-                adv.additionalAmount = 0;
-
-                saveLocalData();
-                renderAdvancesList();
-                renderSummary();
-                renderTransactions();
+                resetSettlement(adv, '精算の取り消し', '精算の取り消し');
             }
         }
 
-        /* Edit Settle Modal (費用内訳訂正 & 精算取消) */
+        /* Edit Settle Modal (費用内訳訂正・明細削除 & 精算取消) */
         function openEditSettleModal(advId) {
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
 
             document.getElementById('edit-settle-adv-id').value = adv.id;
+            const badge = document.getElementById('edit-settle-badge');
+            if (adv.status === 'completed') { badge.textContent = '🟢 精算済み'; badge.className = 'text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-medium'; }
+            else { badge.textContent = adv.status === 'refund_pending' ? '🔴 返金待ち' : '🔴 追加支給待ち'; badge.className = 'text-xs bg-rose-100 text-rose-800 px-2 py-0.5 rounded font-medium'; }
+            document.getElementById('edit-settle-reason').value = '';
             const container = document.getElementById('edit-settle-items-container');
             container.innerHTML = '';
 
             adv.items.forEach((item, idx) => {
                 const div = document.createElement('div');
                 div.className = 'p-3 bg-slate-50 rounded border space-y-1 text-xs';
+                div.dataset.deleted = '0';
                 const editCats = CATEGORIES.expense.slice();
                 if (item.category && editCats.indexOf(item.category) === -1) editCats.push(item.category);
                 let optionsHtml = editCats.map(c => `<option value="${c}" ${c === item.category ? 'selected' : ''}>${c}</option>`).join('');
 
                 div.innerHTML = `
+                    <div class="es-fields space-y-1">
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <label class="text-[10px] text-slate-500">日付</label>
@@ -2116,12 +2194,17 @@ ${fyLabel(cutoff - 1)}以前の
                         </div>
                         <div>
                             <label class="text-[10px] text-slate-500">支払先</label>
-                            <input type="text" value="${item.payee || ''}" class="es-payee w-full border rounded px-2 py-1">
+                            <input type="text" value="${escHtml(item.payee || '')}" class="es-payee w-full border rounded px-2 py-1">
                         </div>
                     </div>
                     <div>
                         <label class="text-[10px] text-slate-500">摘要</label>
-                        <input type="text" value="${item.description}" class="es-desc w-full border rounded px-2 py-1">
+                        <input type="text" value="${escHtml(item.description)}" class="es-desc w-full border rounded px-2 py-1">
+                    </div>
+                    </div>
+                    <div class="es-deleted-note hidden text-rose-700 font-bold py-1">この明細（${escHtml(item.description)} ¥${(parseInt(item.amount, 10) || 0).toLocaleString()}）を削除します</div>
+                    <div class="text-right pt-1">
+                        <button type="button" onclick="toggleEditItemDelete(this)" class="es-del-btn px-2 py-1 rounded border border-rose-200 bg-white text-rose-600 text-[11px] font-bold hover:bg-rose-50"><i class="fa-solid fa-trash mr-1"></i>この明細を削除</button>
                     </div>
                 `;
                 container.appendChild(div);
@@ -2149,6 +2232,18 @@ ${fyLabel(cutoff - 1)}以前の
             document.getElementById('edit-settle-modal').classList.remove('hidden');
         }
 
+        // 削除する／元に戻すの切り替え（保存を押すまでは確定しない）
+        function toggleEditItemDelete(btn) {
+            const row = btn.closest('#edit-settle-items-container > div');
+            const del = row.dataset.deleted !== '1';
+            row.dataset.deleted = del ? '1' : '0';
+            row.querySelector('.es-fields').classList.toggle('hidden', del);
+            row.querySelector('.es-deleted-note').classList.toggle('hidden', !del);
+            row.classList.toggle('bg-rose-50', del);
+            row.classList.toggle('border-rose-300', del);
+            btn.innerHTML = del ? '<i class="fa-solid fa-rotate-left mr-1"></i>元に戻す' : '<i class="fa-solid fa-trash mr-1"></i>この明細を削除';
+        }
+
         function closeEditSettleModal() {
             document.getElementById('edit-settle-modal').classList.add('hidden');
         }
@@ -2160,9 +2255,8 @@ ${fyLabel(cutoff - 1)}以前の
             if (!adv) return;
 
             const reason = document.getElementById('edit-settle-reason').value;
-            const rows = document.querySelectorAll('#edit-settle-items-container > div');
-
-            const beforeItems = adv.items.map(item => ({
+            const rows = Array.from(document.querySelectorAll('#edit-settle-items-container > div'));
+            const snap = items => items.map(item => ({
                 date: item.date,
                 category: item.category,
                 amount: item.amount,
@@ -2170,8 +2264,37 @@ ${fyLabel(cutoff - 1)}以前の
                 description: item.description
             }));
 
+            const keepIdx = [], delIdx = [];
+            rows.forEach((row, idx) => { (row.dataset.deleted === '1' ? delIdx : keepIdx).push(idx); });
+            if (keepIdx.length === 0) {
+                alert('すべての明細を削除することはできません。\n精算をやり直す場合は「精算・現金受渡しを取り消す」を使ってください。');
+                return;
+            }
+
+            // 削除したときのお金の動きを先に確認する
+            let plan = null;
+            if (delIdx.length > 0) {
+                const newTotal = keepIdx.reduce((s, i) => s + (parseInt(adv.items[i].amount, 10) || 0), 0);
+                const delTotal = delIdx.reduce((s, i) => s + (parseInt(adv.items[i].amount, 10) || 0), 0);
+                const expectedNet = adv.amount - newTotal;   // + 返してもらう額 / − 追加で渡す額
+                const exchanged = settledNetOf(adv);
+                const nothingYet = !(adv.refundReceivedDate && !adv.cancelledRefundDate) && !(adv.additionalPaidDate && !adv.cancelledAdditionalDate) && (adv.adjustments || []).every(j => !j.amount) && !adv.pendingAdjustment;
+                const remaining = expectedNet - exchanged;
+                let moneyMsg;
+                if (nothingYet) {
+                    moneyMsg = expectedNet > 0 ? `返金予定は ${expectedNet.toLocaleString()}円 になります。`
+                        : expectedNet < 0 ? `追加支給予定は ${(-expectedNet).toLocaleString()}円 になります。` : '差額は0円になり、精算済みになります。';
+                } else {
+                    moneyMsg = remaining > 0 ? `${adv.person} 様から、追加で ${remaining.toLocaleString()}円 を返してもらう必要があります。\n（仮払い一覧に「返金待ち」と表示されます）`
+                        : remaining < 0 ? `${adv.person} 様へ、追加で ${(-remaining).toLocaleString()}円 を渡す必要があります。\n（仮払い一覧に「追加支給待ち」と表示されます）` : '現金の受け渡しはありません。';
+                }
+                if (!confirm(`【明細の削除】\n${delIdx.length}件（計 ${delTotal.toLocaleString()}円）を削除します。\n使用額: ${adv.totalUsed.toLocaleString()}円 → ${newTotal.toLocaleString()}円\n\n${moneyMsg}\n\n保存しますか？`)) return;
+                plan = { newTotal, expectedNet, remaining, nothingYet };
+            }
+
+            const beforeItems = snap(adv.items);
             rows.forEach((row, idx) => {
-                if (adv.items[idx]) {
+                if (adv.items[idx] && row.dataset.deleted !== '1') {
                     adv.items[idx].date = row.querySelector('.es-date').value;
                     adv.items[idx].category = row.querySelector('.es-cat').value;
                     adv.items[idx].payee = row.querySelector('.es-payee').value;
@@ -2179,28 +2302,35 @@ ${fyLabel(cutoff - 1)}以前の
                 }
             });
 
-            const afterItems = adv.items.map(item => ({
-                date: item.date,
-                category: item.category,
-                amount: item.amount,
-                payee: item.payee || '',
-                description: item.description
-            }));
+            if (plan) {
+                const delIds = delIdx.map(i => adv.items[i].id);
+                adv.items = keepIdx.map(i => adv.items[i]);
+                adv.totalUsed = plan.newTotal;
+                paymentVouchers = paymentVouchers.filter(v => !(v.kind === 'lost_receipt' && delIds.indexOf(v.targetId) !== -1));
+                if (plan.nothingYet) {
+                    adv.pendingAdjustment = 0;
+                    adv.refundAmount = Math.max(plan.expectedNet, 0);
+                    adv.additionalAmount = Math.max(-plan.expectedNet, 0);
+                    adv.status = plan.expectedNet > 0 ? 'refund_pending' : plan.expectedNet < 0 ? 'additional_pending' : 'completed';
+                } else {
+                    adv.pendingAdjustment = plan.remaining;
+                    adv.status = plan.remaining > 0 ? 'refund_pending' : plan.remaining < 0 ? 'additional_pending' : 'completed';
+                }
+            }
 
             if (!adv.history) adv.history = [];
             adv.history.push({
                 date: new Date().toLocaleString('ja-JP'),
-                action: '費用内訳の訂正',
+                action: plan ? '明細の削除・訂正' : '費用内訳の訂正',
                 before: beforeItems,
-                after: afterItems,
+                after: snap(adv.items),
                 reason: reason
             });
 
             saveLocalData();
             closeEditSettleModal();
-            renderAdvancesList();
-            renderSummary();
-            alert('費用内訳の訂正を保存しました。（手元現金残高には影響しません）');
+            renderAll();
+            alert(plan ? '明細の削除を保存しました。' : '費用内訳の訂正を保存しました。（手元現金残高には影響しません）');
         }
 
         function handleCancelAndResetSettle() {
@@ -2211,46 +2341,8 @@ ${fyLabel(cutoff - 1)}以前の
             const reason = prompt('【確認】現金受渡しを含めて精算を取り消します。\n（この仮払いで作った支払証明書も削除されます）\n現金の調整を行うための理由を入力してください:');
             if (reason === null) return;
 
-            const today = todayStr();
-
-            // 過去の現金移動記録は消さずに維持し、打ち消し（調整）処理フラグをセット
-            if (adv.refundReceivedDate) {
-                adv.cancelledRefundDate = today;
-            }
-            if (adv.additionalPaidDate) {
-                adv.cancelledAdditionalDate = today;
-            }
-
-            const beforeItems = adv.items ? adv.items.map(item => ({
-                date: item.date,
-                category: item.category,
-                amount: item.amount,
-                payee: item.payee || '',
-                description: item.description
-            })) : [];
-
-            if (!adv.history) adv.history = [];
-            adv.history.push({
-                date: new Date().toLocaleString('ja-JP'),
-                action: '精算・現金受渡し取り消し',
-                before: beforeItems,
-                after: [],
-                reason: reason || '理由未入力'
-            });
-
-            adv.status = 'unsettled';
-            adv.settledDate = null;
-            paymentVouchers = paymentVouchers.filter(v => v.advId !== adv.id);
-            adv.items = [];
-            adv.totalUsed = 0;
-            adv.refundAmount = 0;
-            adv.additionalAmount = 0;
-
-            saveLocalData();
             closeEditSettleModal();
-            renderAdvancesList();
-            renderSummary();
-            renderTransactions();
+            resetSettlement(adv, reason, '精算・現金受渡し取り消し');
             alert('精算および現金受渡しの取り消しを完了しました。現金打消し調整レコードが反映され、仮払いは未精算に戻ります。');
         }
 
