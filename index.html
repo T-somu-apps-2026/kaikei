@@ -143,6 +143,9 @@
                     <i class="fa-solid fa-pen-to-square text-emerald-600"></i>入出金の登録
                 </h2>
                 <form id="transaction-form" onsubmit="handleFormSubmit(event)" class="grid grid-cols-1 md:grid-cols-12 gap-4">
+                    <div id="tx-edit-banner" class="hidden md:col-span-12 p-3 rounded-lg bg-sky-50 border border-sky-300 text-sky-800 text-xs font-bold">
+                        <i class="fa-solid fa-pen mr-1"></i><span id="tx-edit-text">明細を編集中です</span>
+                    </div>
                     <div class="md:col-span-3">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">日付 <span class="text-rose-500">*</span></label>
                         <input type="date" id="input-date" required class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
@@ -187,10 +190,13 @@
                     </div>
 
                     <div class="md:col-span-12 flex justify-end gap-2 mt-2">
-                        <button type="reset" class="px-4 py-2 border border-slate-300 rounded-lg text-sm text-slate-600 hover:bg-slate-100 transition">
+                        <button type="button" id="tx-cancel-edit" onclick="cancelEditTransaction()" class="hidden px-4 py-2 border border-sky-300 rounded-lg text-sm text-sky-700 hover:bg-sky-50 transition">
+                            編集をやめる
+                        </button>
+                        <button type="reset" id="tx-reset-btn" class="px-4 py-2 border border-slate-300 rounded-lg text-sm text-slate-600 hover:bg-slate-100 transition">
                             クリア
                         </button>
-                        <button type="submit" class="px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 shadow-sm transition">
+                        <button type="submit" id="tx-submit-btn" class="px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 shadow-sm transition">
                             <i class="fa-solid fa-plus mr-1"></i>登録する
                         </button>
                     </div>
@@ -242,7 +248,7 @@
                                 <th class="py-3 px-3">摘要・内容</th>
                                 <th class="py-3 px-3 text-right">収入金額</th>
                                 <th class="py-3 px-3 text-right">支出金額</th>
-                                <th id="balance-header" class="py-3 px-3 text-right">合計残高</th>
+                                <th id="balance-header" class="py-3 px-3 text-right">残高</th>
                                 <th class="py-3 px-3 text-center no-print">領収書/伝票</th>
                                 <th class="py-3 px-3 text-center no-print">操作</th>
                             </tr>
@@ -1450,6 +1456,24 @@ ${fyLabel(cutoff - 1)}以前の
                 photo: null
             };
 
+            // 既存の明細を編集している場合は置き換える
+            if (editingTxId) {
+                const idx = transactions.findIndex(t => t.id === editingTxId);
+                if (idx === -1) { cancelEditTransaction(); return; }
+                const old = transactions[idx];
+                const updated = Object.assign({}, old, item, { id: old.id, photo: old.photo || null });
+                if (!confirmIfNegative(() => { transactions[idx] = updated; }, () => { transactions[idx] = old; }, date)) return;
+                transactions[idx] = updated;
+                if (type !== 'expense') paymentVouchers = paymentVouchers.filter(v => v.targetId !== old.id);  // 支出でなくなったら出金伝票は不要
+                transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
+                saveLocalData();
+                cancelEditTransaction();
+                const fy = fyOf(date);
+                if (fy !== selectedFY) changeFiscalYear(fy, true); else renderAll();
+                alert('明細を更新しました。');
+                return;
+            }
+
             const itemFY = fyOf(date);
             if (itemFY !== selectedFY && !confirm(`日付 ${fmtDate(date)} は${fyLabel(itemFY)}です。\n${fyLabel(itemFY)}の明細として登録し、表示を${fyLabel(itemFY)}に切り替えますか？`)) return;
             if (!confirmIfNegative(() => transactions.push(item), () => transactions.pop(), date)) return;
@@ -1518,7 +1542,7 @@ ${fyLabel(cutoff - 1)}以前の
                 card.classList.add('from-emerald-500', 'to-teal-600');
             }
             document.getElementById('balance-header').textContent =
-                filterAcct === '現金' ? '現金残高' : filterAcct === '銀行口座' ? '口座残高' : '合計残高';
+                filterAcct === '現金' ? '現金残高' : filterAcct === '銀行口座' ? '口座残高' : (b.hasBank ? '残高（現金／口座）' : '現金残高');
 
             const filteredEvents = events.filter(e => eventRelevant(e, filterAcct) && (filterCat === 'all' || e.category === filterCat));
             document.getElementById('record-count').textContent = `${filteredEvents.length}件`;
@@ -1546,7 +1570,10 @@ ${fyLabel(cutoff - 1)}以前の
                 }
                 const badgeClass = isTransfer ? 'bg-sky-100 text-sky-700' : isIncome ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700';
                 const badgeText = isTransfer ? '移動' : isIncome ? '収入' : '支出';
-                const methodNote = isTransfer ? `${e.method}　¥${e.amount.toLocaleString()}` : (e.method || '');
+                const acctChip = e.account === '銀行口座'
+                    ? '<span class="inline-block px-1.5 rounded bg-sky-100 text-sky-700 font-bold">口座</span> '
+                    : e.account === '現金' ? '<span class="inline-block px-1.5 rounded bg-amber-100 text-amber-800 font-bold">現金</span> ' : '';
+                const methodNote = isTransfer ? `${e.method}　¥${e.amount.toLocaleString()}` : acctChip + (e.method && e.method !== e.account ? e.method : '');
 
                 const hasVoucher = paymentVouchers.some(v => v.targetId === e.id);
 
@@ -1576,9 +1603,18 @@ ${fyLabel(cutoff - 1)}以前の
                     voucherBtn = `<span class="text-xs text-slate-400">仮払移動</span>`;
                 }
 
+                // 「現金＋口座」表示では、現金と口座の残高を分けて表示する
+                const splitView = filterAcct === 'all' && b.hasBank;
+                const balanceCellHtml = splitView
+                    ? `<span class="block text-xs font-normal text-slate-500">現金 <span class="font-bold text-slate-700">¥${e.cashBalance.toLocaleString()}</span></span><span class="block text-xs font-normal text-slate-500">口座 <span class="font-bold text-sky-700">¥${e.bankBalance.toLocaleString()}</span></span>`
+                    : `¥${e.runningBalance.toLocaleString()}`;
+                const balanceCardHtml = splitView
+                    ? `現金残 ¥${e.cashBalance.toLocaleString()}<br><span class="text-sky-700">口座残 ¥${e.bankBalance.toLocaleString()}</span>`
+                    : `残高 ¥${e.runningBalance.toLocaleString()}`;
+
                 let deleteBtn = '';
                 if (e.source === 'ledger') {
-                    deleteBtn = `<button onclick="deleteTransaction('${e.id}')" class="text-slate-400 hover:text-rose-600 transition px-2 py-1"><i class="fa-solid fa-trash-can"></i></button>`;
+                    deleteBtn = `<button onclick="startEditTransaction('${e.id}')" class="text-slate-400 hover:text-sky-600 transition px-2 py-1" title="編集"><i class="fa-solid fa-pen"></i></button><button onclick="deleteTransaction('${e.id}')" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="削除"><i class="fa-solid fa-trash-can"></i></button>`;
                 } else {
                     deleteBtn = `<button onclick="switchTab('advances')" class="text-xs text-slate-400 hover:text-emerald-600 underline">仮払画面へ</button>`;
                 }
@@ -1594,7 +1630,7 @@ ${fyLabel(cutoff - 1)}以前の
                     <td class="py-3 px-3 text-slate-800">${e.description} <span class="text-xs text-slate-400 block">${methodNote}</span></td>
                     <td class="py-3 px-3 text-right font-mono font-medium text-emerald-600">${incomeCell}</td>
                     <td class="py-3 px-3 text-right font-mono font-medium text-rose-600">${expenseCell}</td>
-                    <td class="py-3 px-3 text-right font-mono font-bold text-slate-700">¥${e.runningBalance.toLocaleString()}</td>
+                    <td class="py-3 px-3 text-right font-mono font-bold text-slate-700">${balanceCellHtml}</td>
                     <td class="py-3 px-3 text-center no-print">${voucherBtn}</td>
                     <td class="py-3 px-3 text-center no-print">${deleteBtn}</td>
                 `;
@@ -1622,12 +1658,60 @@ ${fyLabel(cutoff - 1)}以前の
                         </div>
                         <div class="text-right flex-shrink-0">
                             <div class="font-mono font-bold ${amtClass}">${sign}${amt}</div>
-                            <div class="text-[11px] text-slate-500 font-mono mt-0.5">残高 ¥${e.runningBalance.toLocaleString()}</div>
+                            <div class="text-[11px] text-slate-500 font-mono mt-0.5 leading-snug">${balanceCardHtml}</div>
                         </div>
                     </div>
                     <div class="flex justify-end items-center gap-2 mt-2">${voucherBtn}${deleteBtn}</div>`;
                 cardsBox.appendChild(card);
             });
+        }
+
+        /* --- 明細の編集 --- */
+        let editingTxId = null;
+
+        function startEditTransaction(id) {
+            const t = transactions.find(x => x.id === id);
+            if (!t) return;
+            editingTxId = id;
+            document.getElementById('input-type').value = t.type;
+            updateCategoryOptions();
+            const catSel = document.getElementById('input-category');
+            if (t.category && !Array.from(catSel.options).some(o => o.value === t.category)) {
+                const opt = document.createElement('option');
+                opt.value = t.category; opt.textContent = t.category;
+                catSel.appendChild(opt);
+            }
+            catSel.value = t.category;
+            document.getElementById('input-date').value = t.date;
+            document.getElementById('input-amount').value = t.amount;
+            document.getElementById('input-description').value = t.description || '';
+            if (t.type !== 'transfer') document.getElementById('input-method').value = t.method === '銀行口座' ? '銀行口座' : '現金';
+            document.getElementById('input-receipt-no').value = t.receiptNo || '';
+
+            document.getElementById('tx-edit-text').textContent = `編集中：${t.date}　${t.description}（¥${(t.amount || 0).toLocaleString()}）　直したら「更新する」を押してください`;
+            document.getElementById('tx-edit-banner').classList.remove('hidden');
+            document.getElementById('tx-cancel-edit').classList.remove('hidden');
+            document.getElementById('tx-reset-btn').classList.add('hidden');
+            const btn = document.getElementById('tx-submit-btn');
+            btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>更新する';
+            btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
+            btn.classList.add('bg-sky-600', 'hover:bg-sky-700');
+            document.getElementById('transaction-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function cancelEditTransaction() {
+            editingTxId = null;
+            const currentDate = todayStr();
+            document.getElementById('transaction-form').reset();
+            document.getElementById('input-date').value = currentDate;
+            updateCategoryOptions();
+            document.getElementById('tx-edit-banner').classList.add('hidden');
+            document.getElementById('tx-cancel-edit').classList.add('hidden');
+            document.getElementById('tx-reset-btn').classList.remove('hidden');
+            const btn = document.getElementById('tx-submit-btn');
+            btn.innerHTML = '<i class="fa-solid fa-plus mr-1"></i>登録する';
+            btn.classList.remove('bg-sky-600', 'hover:bg-sky-700');
+            btn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
         }
 
         function deleteTransaction(id) {
