@@ -124,6 +124,7 @@
                 <div id="adv-outstanding-row" class="hidden mt-3 pt-2 border-t border-white/30 grid grid-cols-2 gap-2 text-sm">
                     <div><span id="adv-outstanding-label" class="text-xs text-emerald-100 block">うち仮払い中</span><strong id="stat-adv-outstanding">¥0</strong></div>
                     <div><span class="text-xs text-emerald-100 block">手元にあるはずの現金</span><strong id="stat-real-cash">¥0</strong></div>
+                    <div id="real-bank-wrap" class="hidden col-start-2"><span class="text-xs text-emerald-100 block">通帳にあるはずの残高</span><strong id="stat-real-bank">¥0</strong></div>
                 </div>
                 <div id="balance-warning" class="hidden mt-3 p-2.5 rounded-lg bg-white text-rose-700 text-xs font-bold leading-relaxed"></div>
                 <div id="bank-balance-row" class="hidden mt-3 pt-2 border-t border-white/30 grid grid-cols-2 gap-2 text-sm">
@@ -360,17 +361,24 @@
                         <label class="block text-xs font-semibold text-slate-600 mb-1">仮払先 (渡した相手) <span class="text-rose-500">*</span></label>
                         <input type="text" id="adv-person" required placeholder="例: 渡辺役員、バザー担当" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
                     </div>
-                    <div class="md:col-span-3">
+                    <div class="md:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">仮払額 (円) <span class="text-rose-500">*</span></label>
                         <input type="number" id="adv-amount" min="1" required placeholder="例: 10000" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
                     </div>
-                    <div class="md:col-span-3">
+                    <div class="md:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">用途・目的 <span class="text-rose-500">*</span></label>
                         <input type="text" id="adv-purpose" required placeholder="例: バザー買出代" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
                     </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-semibold text-slate-600 mb-1">支払元 <span class="text-rose-500">*</span></label>
+                        <select id="adv-account" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                            <option value="現金">現金から渡す</option>
+                            <option value="銀行口座">口座から出す</option>
+                        </select>
+                    </div>
                     <div class="md:col-span-12 flex justify-end">
                         <button type="submit" class="px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 shadow-sm transition">
-                            <i class="fa-solid fa-plus mr-1"></i>仮払いを渡す (現金を渡す)
+                            <i class="fa-solid fa-plus mr-1"></i>仮払いを登録する
                         </button>
                     </div>
                 </form>
@@ -1165,6 +1173,9 @@ ${fyLabel(cutoff - 1)}以前の
 
             // 2. Advance Cash Events
             advances.forEach(adv => {
+                const A = advAcct(adv);
+                const RA = adv.refundAccount || A;
+                const AA = adv.additionalAccount || A;
                 // Event A: Original Advance Payment (Cash Out)
                 events.push({
                     id: `adv-out-${adv.id}`,
@@ -1174,7 +1185,7 @@ ${fyLabel(cutoff - 1)}以前の
                     type: 'expense',
                     category: '仮払金出金',
                     description: `【仮払手渡】${adv.person} 様 (${adv.purpose})`,
-                    method: '現金',
+                    method: A, account: A,
                     amount: adv.amount,
                     photo: null
                 });
@@ -1189,7 +1200,7 @@ ${fyLabel(cutoff - 1)}以前の
                         type: 'income',
                         category: '仮払返金受入',
                         description: `【仮払返金領収】${adv.person} 様より返金受領`,
-                        method: '現金',
+                        method: RA, account: RA,
                         amount: adv.refundAmount,
                         photo: null
                     });
@@ -1205,7 +1216,7 @@ ${fyLabel(cutoff - 1)}以前の
                         type: 'expense',
                         category: '仮払返金取消調整',
                         description: `【仮払返金取消調整】${adv.person} 様返金分の受領取消`,
-                        method: '現金',
+                        method: RA, account: RA,
                         amount: adv.refundAmount,
                         photo: null
                     });
@@ -1221,7 +1232,7 @@ ${fyLabel(cutoff - 1)}以前の
                         type: 'expense',
                         category: '仮払追加支給',
                         description: `【仮払追加手渡】${adv.person} 様へ不足分追加支給`,
-                        method: '現金',
+                        method: AA, account: AA,
                         amount: adv.additionalAmount,
                         photo: null
                     });
@@ -1237,7 +1248,7 @@ ${fyLabel(cutoff - 1)}以前の
                         type: 'income',
                         category: '仮払追加支給取消調整',
                         description: `【仮払追加支給取消調整】${adv.person} 様追加支給分の取消調整`,
-                        method: '現金',
+                        method: AA, account: AA,
                         amount: adv.additionalAmount,
                         photo: null
                     });
@@ -1254,14 +1265,14 @@ ${fyLabel(cutoff - 1)}以前の
                         type: aj.amount > 0 ? 'income' : 'expense',
                         category: '仮払精算調整',
                         description: `【仮払精算調整】${adv.person} 様 ${aj.note || ''}`,
-                        method: '現金',
+                        method: aj.account || A, account: aj.account || A,
                         amount: Math.abs(aj.amount),
                         photo: null
                     });
                 });
             });
 
-            // 仮払関連の現金移動はすべて「現金」
+            // 口座の指定がないものは「現金」
             events.forEach(e => {
                 if (e.type !== 'transfer' && !e.account) e.account = e.method || '現金';
             });
@@ -1286,6 +1297,10 @@ ${fyLabel(cutoff - 1)}以前の
             const ds = [adv.date].concat((adv.items || []).map(i => i.date)).filter(Boolean).sort();
             return ds[ds.length - 1];
         }
+
+        // 仮払いの支払元（以前のデータは現金）
+        function advAcct(adv) { return adv.account === '銀行口座' ? '銀行口座' : '現金'; }
+        function acctShort(a) { return a === '銀行口座' ? '口座' : '現金'; }
 
         // すでに受け渡しが済んだ金額（+ 受け取った / − 渡した）
         function settledNetOf(adv) {
@@ -1316,9 +1331,34 @@ ${fyLabel(cutoff - 1)}以前の
 
         function getAllBookEvents() {
             const bookAdv = new Set(advances.filter(isBookStyle).map(a => a.id));
-            const events = getAllCashEvents().filter(e => !(e.advId && bookAdv.has(e.advId)));
+            const cashAll = getAllCashEvents();
+            const events = cashAll.filter(e => !(e.advId && bookAdv.has(e.advId)));
             advances.forEach(adv => {
-                if (!bookAdv.has(adv.id) || adv.status === 'unsettled') return;
+                if (!bookAdv.has(adv.id)) return;
+                const A = advAcct(adv);
+                // 返金・追加支給を支払元と別の口座でやりとりした分は「振替」として載せる（現金・口座それぞれの残高を合わせるため）
+                const others = cashAll.filter(e => e.advId === adv.id && e.source !== 'advance_out' && e.account && e.account !== A);
+                const net = others.reduce((s2, e) => s2 + (e.type === 'income' ? e.amount : -e.amount), 0);
+                if (net !== 0) {
+                    const X = others[0].account;
+                    const lastDate = others.map(e => e.date).sort().pop();
+                    const from = net > 0 ? A : X, to = net > 0 ? X : A;
+                    events.push({
+                        id: `adv-xfer-${adv.id}`,
+                        source: 'advance_xfer',
+                        advId: adv.id,
+                        date: lastDate,
+                        type: 'transfer',
+                        category: '仮払精算（振替）',
+                        description: net > 0 ? `【仮払精算】${adv.person} 様からの返金を${acctShort(X)}で受領` : `【仮払精算】${adv.person} 様への追加支給を${acctShort(X)}から支払`,
+                        method: `${from}→${to}`,
+                        account: null,
+                        from, to,
+                        amount: Math.abs(net),
+                        photo: null
+                    });
+                }
+                if (adv.status === 'unsettled') return;
                 const d = settleDateOf(adv);
                 (adv.items || []).forEach(it => {
                     events.push({
@@ -1330,8 +1370,8 @@ ${fyLabel(cutoff - 1)}以前の
                         type: 'expense',
                         category: it.category || '雑費',
                         description: `${it.description}${it.payee ? '（' + it.payee + '）' : ''}`,
-                        method: `現金・仮払精算（${adv.person} 様）`,
-                        account: '現金',
+                        method: `${acctShort(A)}・仮払精算（${adv.person} 様）`,
+                        account: A,
                         amount: parseInt(it.amount, 10) || 0,
                         receiptNo: it.receiptNo || '',
                         photo: null
@@ -1339,7 +1379,8 @@ ${fyLabel(cutoff - 1)}以前の
                 });
             });
             const isCarry = e => (e.raw && e.raw.carryover) ? 1 : 0;
-            events.sort((a, b) => (new Date(a.date) - new Date(b.date)) || (isCarry(b) - isCarry(a)));
+            const isXfer = e => e.source === 'advance_xfer' ? 1 : 0;
+            events.sort((a, b) => (new Date(a.date) - new Date(b.date)) || (isCarry(b) - isCarry(a)) || (isXfer(a) - isXfer(b)));
             return events;
         }
 
@@ -1520,11 +1561,13 @@ ${fyLabel(cutoff - 1)}以前の
 
             // 帳簿の現金残高と、実際の手元現金の差 = 仮払い中・返金待ち（マイナスなら追加支給待ち）
             const real = computeBalances(cashEvents, 'all');
-            const outstanding = b.cash - real.cash;
+            const outstanding = b.total - real.total;
             document.getElementById('adv-outstanding-row').classList.toggle('hidden', outstanding === 0);
             document.getElementById('adv-outstanding-label').textContent = outstanding >= 0 ? 'うち仮払い中・返金待ち' : 'うち追加支給待ち（未払い）';
             document.getElementById('stat-adv-outstanding').textContent = yen(Math.abs(outstanding));
             document.getElementById('stat-real-cash').textContent = yen(real.cash);
+            document.getElementById('stat-real-bank').textContent = yen(real.bank);
+            document.getElementById('real-bank-wrap').classList.toggle('hidden', !(b.hasBank || real.hasBank));
 
             const neg = scanNegatives(cashEvents);
             const warnLines = ['現金', '銀行口座'].filter(a => neg[a].first).map(a =>
@@ -1815,6 +1858,7 @@ ${fyLabel(cutoff - 1)}以前の
                 person,
                 amount,
                 purpose,
+                account: document.getElementById('adv-account').value || '現金',   // 支払元（現金 / 銀行口座）
                 status: 'unsettled', // unsettled, refund_pending, additional_pending, completed
                 items: [],
                 totalUsed: 0,
@@ -1832,8 +1876,10 @@ ${fyLabel(cutoff - 1)}以前の
             if (!confirmIfNegative(() => advances.push(newAdv), () => advances.pop(), date)) return;
             advances.push(newAdv);
             saveLocalData();
+            const keepAcct = document.getElementById('adv-account').value;
             document.getElementById('advance-form').reset();
             document.getElementById('adv-date').value = date;
+            document.getElementById('adv-account').value = keepAcct;
             if (advFY !== selectedFY) { changeFiscalYear(advFY, true); return; }
             renderAdvancesList();
             renderTransactions();
@@ -1899,6 +1945,11 @@ ${fyLabel(cutoff - 1)}以前の
                     actionArea = `
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="text-xs text-rose-700 font-bold">返金予定: ¥${pendingRefundOf(adv).toLocaleString()}${adv.pendingAdjustment ? '（明細削除による差額）' : ''}</span>
+                            <select id="pay-acct-${adv.id}" class="px-2 py-1 border rounded-lg text-xs bg-white">
+                                <option value="現金" ${(adv.refundAccount || advAcct(adv)) === '現金' ? 'selected' : ''}>現金で</option>
+                                <option value="銀行口座" ${(adv.refundAccount || advAcct(adv)) === '銀行口座' ? 'selected' : ''}>口座で</option>
+                                <option value="現金→口座">現金で受け取り、口座に入金</option>
+                            </select>
                             <button onclick="confirmRefundReceived('${adv.id}')" class="px-4 py-1.5 bg-rose-600 text-white text-xs font-bold rounded-lg hover:bg-rose-700">
                                 <i class="fa-solid fa-hand-holding-hand mr-1"></i>${pendingRefundOf(adv).toLocaleString()}円を受け取りました
                             </button>
@@ -1914,6 +1965,10 @@ ${fyLabel(cutoff - 1)}以前の
                     actionArea = `
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="text-xs text-rose-700 font-bold">追加支給: ¥${pendingAdditionalOf(adv).toLocaleString()}${adv.pendingAdjustment ? '（明細削除による差額）' : ''}</span>
+                            <select id="pay-acct-${adv.id}" class="px-2 py-1 border rounded-lg text-xs bg-white">
+                                <option value="現金" ${(adv.additionalAccount || advAcct(adv)) === '現金' ? 'selected' : ''}>現金で</option>
+                                <option value="銀行口座" ${(adv.additionalAccount || advAcct(adv)) === '銀行口座' ? 'selected' : ''}>口座で</option>
+                            </select>
                             <button onclick="confirmAdditionalPaid('${adv.id}')" class="px-4 py-1.5 bg-rose-600 text-white text-xs font-bold rounded-lg hover:bg-rose-700">
                                 <i class="fa-solid fa-hand-holding-dollar mr-1"></i>${pendingAdditionalOf(adv).toLocaleString()}円を渡しました
                             </button>
@@ -1971,6 +2026,16 @@ ${fyLabel(cutoff - 1)}以前の
                             ${statusBadge}
                             <span class="text-base font-extrabold text-slate-800">仮払額: ¥${adv.amount.toLocaleString()}</span>
                         </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 text-xs no-print">
+                        <span class="text-slate-500">支払元:</span>
+                        <select onchange="changeAdvanceAccount('${adv.id}', this)" class="px-2 py-1 border rounded-lg text-xs bg-white font-bold ${advAcct(adv) === '銀行口座' ? 'text-sky-700' : 'text-amber-800'}">
+                            <option value="現金" ${advAcct(adv) === '現金' ? 'selected' : ''}>現金から渡した</option>
+                            <option value="銀行口座" ${advAcct(adv) === '銀行口座' ? 'selected' : ''}>口座から出した</option>
+                        </select>
+                        ${adv.status === 'completed' && adv.refundReceivedDate && !adv.cancelledRefundDate && adv.refundAmount > 0 ? `<span class="text-slate-500">返金の受取: ${acctShort(adv.refundAccount || advAcct(adv))}${refundDeposited(adv) ? '（口座に入金済み）' : ''}</span>` : ''}
+                        ${needsRefundDeposit(adv) ? `<button onclick="depositRefund('${adv.id}')" class="px-2 py-1 rounded-lg bg-sky-600 text-white font-bold hover:bg-sky-700"><i class="fa-solid fa-building-columns mr-1"></i>返金${adv.refundAmount.toLocaleString()}円を口座に入金した</button>` : ''}
+                        ${adv.status === 'completed' && adv.additionalPaidDate && !adv.cancelledAdditionalDate && adv.additionalAmount > 0 ? `<span class="text-slate-500">追加支給: ${acctShort(adv.additionalAccount || advAcct(adv))}</span>` : ''}
                     </div>
                     ${itemsSummaryHtml}
                     <div class="flex justify-between items-center pt-1">
@@ -2159,20 +2224,89 @@ ${fyLabel(cutoff - 1)}以前の
             renderTransactions();
         }
 
+        /* --- 返金を口座に入金する --- */
+        function addDepositTx(adv, amt) {
+            const tx = {
+                id: Date.now().toString() + 'd',
+                date: todayStr(),
+                type: 'transfer',
+                category: '預け入れ (現金→口座)',
+                amount: amt,
+                description: `仮払返金の口座入金（${adv.person} 様）`,
+                method: '現金→銀行口座',
+                from: '現金',
+                to: '銀行口座',
+                receiptNo: '',
+                photo: null
+            };
+            transactions.push(tx);
+            transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
+            return tx.id;
+        }
+        function refundDeposited(adv) {
+            return !!(adv.refundDepositTxId && transactions.some(t => t.id === adv.refundDepositTxId));
+        }
+        // 現金で受け取った返金で、まだ口座に入れていないもの
+        function needsRefundDeposit(adv) {
+            return adv.status === 'completed' && adv.refundReceivedDate && !adv.cancelledRefundDate && adv.refundAmount > 0
+                && (adv.refundAccount || advAcct(adv)) === '現金' && !refundDeposited(adv);
+        }
+        function depositRefund(advId) {
+            const adv = advances.find(a => a.id === advId);
+            if (!adv || !needsRefundDeposit(adv)) return;
+            if (!confirm(`返金分 ${adv.refundAmount.toLocaleString()}円 を口座に入金しましたか？\n\n出納帳に「預け入れ（現金→口座）」を今日の日付で記録します。\n（日付が違う場合は、記録後に出納帳の鉛筆マークから直せます）`)) return;
+            adv.refundDepositTxId = addDepositTx(adv, adv.refundAmount);
+            saveLocalData();
+            renderAll();
+        }
+
+        // 仮払いの支払元（現金／口座）を変更する
+        function changeAdvanceAccount(advId, sel) {
+            const adv = advances.find(a => a.id === advId);
+            if (!adv) return;
+            const acct = sel.value;
+            if (acct === advAcct(adv)) return;
+            if (!confirm(`この仮払い（${adv.person} 様 ¥${adv.amount.toLocaleString()}）の支払元を「${acct === '銀行口座' ? '口座から出した' : '現金から渡した'}」に変更しますか？\n\n出納帳の現金残高・口座残高が変わります。\n（すでに受け取った返金・渡した追加支給の受け渡し方法は変わりません）`)) {
+                sel.value = advAcct(adv);
+                return;
+            }
+            // 返金などの受け渡し先が未指定（＝支払元と同じ扱い）だったものは、今の口座のまま固定する
+            const old = advAcct(adv);
+            if (adv.refundReceivedDate && !adv.refundAccount) adv.refundAccount = old;
+            if (adv.additionalPaidDate && !adv.additionalAccount) adv.additionalAccount = old;
+            (adv.adjustments || []).forEach(j => { if (!j.account) j.account = old; });
+            adv.account = acct;
+            saveLocalData();
+            renderAll();
+        }
+
         function confirmRefundReceived(advId) {
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
             const amt = pendingRefundOf(adv);
+            const sel = document.getElementById(`pay-acct-${advId}`);
+            const deposit = sel && sel.value === '現金→口座';   // 現金で受け取って、そのまま口座に入金
+            const acct = deposit ? '現金' : (sel ? sel.value : advAcct(adv));
 
-            if (confirm(`【現金確認】\n${adv.person} 様より返金分 ${amt.toLocaleString()}円 を受け取りましたか？\n（手元現金残高に加算されます）`)) {
+            const msg = deposit
+                ? `【受け取りの確認】\n${adv.person} 様より返金分 ${amt.toLocaleString()}円 を現金で受け取り、口座に入金しましたか？\n（出納帳に「返金の受け取り（現金）」と「預け入れ（現金→口座）」が記録され、口座残高に加算されます）`
+                : `【受け取りの確認】\n${adv.person} 様より返金分 ${amt.toLocaleString()}円 を${acct === '銀行口座' ? '口座で' : '現金で'}受け取りましたか？\n（${acct === '銀行口座' ? '口座残高' : '手元現金残高'}に加算されます）`;
+            if (confirm(msg)) {
+                const isAdj = adv.pendingAdjustment > 0;
                 if (adv.pendingAdjustment > 0) {
                     // 明細削除による差額の受け取り（前の返金の記録は残す）
                     if (!adv.adjustments) adv.adjustments = [];
-                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: amt, note: '明細削除による差額の返金受領' });
+                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: amt, account: acct, note: '明細削除による差額の返金受領' });
                     adv.pendingAdjustment = 0;
                 } else {
+                    adv.refundAccount = acct;
                     adv.refundReceivedDate = todayStr();
                     adv.cancelledRefundDate = null;
+                    adv.refundDepositTxId = null;
+                }
+                if (deposit) {
+                    const txId = addDepositTx(adv, amt);
+                    if (!isAdj) adv.refundDepositTxId = txId;
                 }
                 adv.status = 'completed';
                 saveLocalData();
@@ -2184,13 +2318,16 @@ ${fyLabel(cutoff - 1)}以前の
             const adv = advances.find(a => a.id === advId);
             if (!adv) return;
             const amt = pendingAdditionalOf(adv);
+            const sel = document.getElementById(`pay-acct-${advId}`);
+            const acct = sel ? sel.value : advAcct(adv);
 
-            if (confirm(`【現金確認】\n${adv.person} 様へ不足分 ${amt.toLocaleString()}円 を渡しましたか？\n（手元現金残高から減算されます）`)) {
+            if (confirm(`【支払いの確認】\n${adv.person} 様へ不足分 ${amt.toLocaleString()}円 を${acct === '銀行口座' ? '口座から' : '現金で'}渡しましたか？\n（${acct === '銀行口座' ? '口座残高' : '手元現金残高'}から減算されます）`)) {
                 if (adv.pendingAdjustment < 0) {
                     if (!adv.adjustments) adv.adjustments = [];
-                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: -amt, note: '明細削除による差額の追加支給' });
+                    adv.adjustments.push({ id: Date.now().toString(), date: todayStr(), amount: -amt, account: acct, note: '明細削除による差額の追加支給' });
                     adv.pendingAdjustment = 0;
                 } else {
+                    adv.additionalAccount = acct;
                     adv.additionalPaidDate = todayStr();
                     adv.cancelledAdditionalDate = null;
                 }
@@ -2205,10 +2342,12 @@ ${fyLabel(cutoff - 1)}以前の
             const today = todayStr();
             if (adv.refundReceivedDate && !adv.cancelledRefundDate) adv.cancelledRefundDate = today;
             if (adv.additionalPaidDate && !adv.cancelledAdditionalDate) adv.cancelledAdditionalDate = today;
-            const adjNet = (adv.adjustments || []).reduce((s, j) => s + (j.amount || 0), 0);
-            if (adjNet !== 0) {
-                adv.adjustments.push({ id: Date.now().toString() + 'c', date: today, amount: -adjNet, note: '精算取り消しによる調整' });
-            }
+            ['現金', '銀行口座'].forEach(ac => {
+                const adjNet = (adv.adjustments || []).filter(j => (j.account || advAcct(adv)) === ac).reduce((s, j) => s + (j.amount || 0), 0);
+                if (adjNet !== 0) {
+                    adv.adjustments.push({ id: Date.now().toString() + 'c' + ac, date: today, amount: -adjNet, account: ac, note: '精算取り消しによる調整' });
+                }
+            });
             if (!adv.history) adv.history = [];
             adv.history.push({
                 date: new Date().toLocaleString('ja-JP'),
