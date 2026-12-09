@@ -194,7 +194,7 @@
                         <button type="button" id="tx-cancel-edit" onclick="cancelEditTransaction()" class="hidden px-4 py-2 border border-sky-300 rounded-lg text-sm text-sky-700 hover:bg-sky-50 transition">
                             編集をやめる
                         </button>
-                        <button type="reset" id="tx-reset-btn" class="px-4 py-2 border border-slate-300 rounded-lg text-sm text-slate-600 hover:bg-slate-100 transition">
+                        <button type="reset" id="tx-reset-btn" onclick="setTimeout(() => document.getElementById('input-method').value = defaultAcct(), 0)" class="px-4 py-2 border border-slate-300 rounded-lg text-sm text-slate-600 hover:bg-slate-100 transition">
                             クリア
                         </button>
                         <button type="submit" id="tx-submit-btn" class="px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 shadow-sm transition">
@@ -221,6 +221,8 @@
                         <select id="filter-category" onchange="renderTransactions()" class="px-3 py-1.5 border rounded-lg text-xs outline-none bg-white">
                             <option value="all">すべての科目</option>
                         </select>
+
+                        <button type="button" onclick="toggleListOrder()" class="order-btn px-3 py-1.5 border rounded-lg text-xs bg-white font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap"><i class="fa-solid fa-arrow-down-wide-short mr-1"></i>新しい順</button>
 
                         <button onclick="printPage()" class="px-3 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-medium hover:bg-slate-800 transition flex items-center gap-1">
                             <i class="fa-solid fa-print"></i>PDF保存・印刷
@@ -402,7 +404,10 @@
 
             <!-- Advances List -->
             <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-                <h3 class="font-bold text-slate-700 border-b pb-3 mb-4">仮払い・精算管理一覧</h3>
+                <div class="flex justify-between items-center border-b pb-3 mb-4 gap-2">
+                    <h3 class="font-bold text-slate-700">仮払い・精算管理一覧</h3>
+                    <button type="button" onclick="toggleListOrder()" class="order-btn no-print px-3 py-1.5 border rounded-lg text-xs bg-white font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap"><i class="fa-solid fa-arrow-down-wide-short mr-1"></i>新しい順</button>
+                </div>
                 <div id="advances-list" class="space-y-4">
                 </div>
             </div>
@@ -516,6 +521,14 @@
                         <button type="button" onclick="saveAppTitle()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold whitespace-nowrap hover:bg-emerald-700">変更する</button>
                     </div>
                     <button type="button" onclick="resetAppTitle()" class="mt-1 text-[11px] text-slate-500 underline">最初の名称に戻す</button>
+                </div>
+                <div class="border-t pt-4">
+                    <h3 class="font-bold text-slate-800 mb-1"><i class="fa-solid fa-building-columns text-slate-500 mr-1"></i>標準の支払元</h3>
+                    <p class="text-xs text-slate-500">出納帳の「支払/保管区分」と、仮払いの「支払元」で、最初から選ばれている方を決めます。入力のたびに変えることもできます。</p>
+                    <select id="default-account-select" onchange="changeDefaultAccount(this.value)" class="mt-2 px-3 py-2 border rounded-lg text-sm bg-white outline-none">
+                        <option value="現金">現金を標準にする</option>
+                        <option value="銀行口座">口座を標準にする</option>
+                    </select>
                 </div>
                 <div class="border-t pt-4">
                     <h3 class="font-bold text-slate-800 mb-1"><i class="fa-solid fa-gear text-slate-500 mr-1"></i>年度の開始月</h3>
@@ -820,7 +833,8 @@
         let advances = [];          // parents_association_advances
         let paymentVouchers = [];   // parents_association_vouchers
         const DEFAULT_APP_TITLE = '保護者役員会 現金出納帳';
-        let settings = { fiscalStartMonth: 4, categories: null, appTitle: DEFAULT_APP_TITLE };  // parents_association_settings
+        const DEFAULT_SETTINGS = () => ({ fiscalStartMonth: 4, categories: null, appTitle: DEFAULT_APP_TITLE, listOrder: 'desc', defaultAccount: '現金' });
+        let settings = DEFAULT_SETTINGS();  // parents_association_settings
         let selectedFY = null;      // 表示中の年度（parents_association_selected_fy）
         const KEEP_YEARS = 5;       // 今年度＋過去5年度分を残す
 
@@ -1135,6 +1149,7 @@ ${fyLabel(cutoff - 1)}以前の
             applyCategories();
             applyAppTitle();
             updateCategoryOptions();
+            applyDefaultAccount();
             renderCategorySettings();
             applyFYDefaults();
             renderTransactions();
@@ -1574,6 +1589,7 @@ ${fyLabel(cutoff - 1)}以前の
             document.getElementById('transaction-form').reset();
             document.getElementById('input-date').value = currentDate;
             updateCategoryOptions();
+            document.getElementById('input-method').value = defaultAcct();
         }
 
         function renderTransactions() {
@@ -1638,7 +1654,8 @@ ${fyLabel(cutoff - 1)}以前の
                 emptyState.classList.add('hidden');
             }
 
-            filteredEvents.forEach(e => {
+            updateOrderButtons();
+            (isDesc() ? filteredEvents.slice().reverse() : filteredEvents).forEach(e => {
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-slate-50 border-b border-slate-100 transition';
                 const isIncome = e.type === 'income';
@@ -1790,6 +1807,7 @@ ${fyLabel(cutoff - 1)}以前の
             document.getElementById('transaction-form').reset();
             document.getElementById('input-date').value = currentDate;
             updateCategoryOptions();
+            document.getElementById('input-method').value = defaultAcct();
             document.getElementById('tx-edit-banner').classList.add('hidden');
             document.getElementById('tx-cancel-edit').classList.add('hidden');
             document.getElementById('tx-reset-btn').classList.remove('hidden');
@@ -1918,10 +1936,9 @@ ${fyLabel(cutoff - 1)}以前の
             if (!confirmIfNegative(() => advances.push(newAdv), () => advances.pop(), date)) return;
             advances.push(newAdv);
             saveLocalData();
-            const keepAcct = document.getElementById('adv-account').value;
             document.getElementById('advance-form').reset();
             document.getElementById('adv-date').value = date;
-            document.getElementById('adv-account').value = keepAcct;
+            document.getElementById('adv-account').value = defaultAcct();
             if (advFY !== selectedFY) { changeFiscalYear(advFY, true); return; }
             renderAdvancesList();
             renderTransactions();
@@ -1937,7 +1954,8 @@ ${fyLabel(cutoff - 1)}以前の
             const shownAdvances = advances.filter(adv => {
                 const f = fyOf(adv.date);
                 return f === selectedFY || (f < selectedFY && adv.status !== 'completed');
-            });
+            }).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : (x.id < y.id ? -1 : 1)) * (isDesc() ? -1 : 1));
+            updateOrderButtons();
 
             let refundCount = 0, refundTotal = 0, addCount = 0, addTotal = 0;
             shownAdvances.forEach(adv => {
@@ -3078,9 +3096,14 @@ ${fyLabel(cutoff - 1)}以前の
         // ふつうの印刷（出納帳・集計・証憑一覧）
         function printPage() {
             document.body.classList.remove('print-single');
+            printAscending = true;     // 印刷は古い順（日付順）
+            renderAll();
             window.print();
         }
-        window.addEventListener('afterprint', () => document.body.classList.remove('print-single'));
+        window.addEventListener('afterprint', () => {
+            document.body.classList.remove('print-single');
+            if (printAscending) { printAscending = false; renderAll(); }
+        });
 
         /* --- Modals --- */
         function openImageModal(photoUrl, title) {
@@ -3091,6 +3114,35 @@ ${fyLabel(cutoff - 1)}以前の
 
         function closeImageModal() {
             document.getElementById('image-modal').classList.add('hidden');
+        }
+
+        /* --- 並び順（新しい順 / 古い順） --- */
+        let printAscending = false;   // 印刷するときは古い順（出納帳の形）にする
+        function isDesc() { return !printAscending && settings.listOrder !== 'asc'; }
+        function toggleListOrder() {
+            settings.listOrder = settings.listOrder === 'asc' ? 'desc' : 'asc';
+            saveLocalData();
+            renderAll();
+        }
+        function updateOrderButtons() {
+            const desc = settings.listOrder !== 'asc';
+            document.querySelectorAll('.order-btn').forEach(b => {
+                b.innerHTML = desc ? '<i class="fa-solid fa-arrow-down-wide-short mr-1"></i>新しい順' : '<i class="fa-solid fa-arrow-up-short-wide mr-1"></i>古い順';
+            });
+        }
+
+        /* --- 標準の支払元（現金 / 口座） --- */
+        function defaultAcct() { return settings.defaultAccount === '銀行口座' ? '銀行口座' : '現金'; }
+        function applyDefaultAccount() {
+            const m = document.getElementById('input-method'); if (m && !editingTxId) m.value = defaultAcct();
+            const a = document.getElementById('adv-account'); if (a) a.value = defaultAcct();
+            const sel = document.getElementById('default-account-select'); if (sel) sel.value = defaultAcct();
+        }
+        function changeDefaultAccount(v) {
+            settings.defaultAccount = v === '銀行口座' ? '銀行口座' : '現金';
+            saveLocalData();
+            applyDefaultAccount();
+            alert(`標準の支払元を「${settings.defaultAccount === '銀行口座' ? '口座' : '現金'}」にしました。\n出納帳と仮払いの入力欄は、最初からこの支払元が選ばれます。`);
         }
 
         /* --- アプリの名称 --- */
@@ -3152,6 +3204,8 @@ ${fyLabel(cutoff - 1)}以前の
         }
 
         function applySettings(s) {
+            if (s && (s.listOrder === 'asc' || s.listOrder === 'desc')) settings.listOrder = s.listOrder;
+            if (s && (s.defaultAccount === '現金' || s.defaultAccount === '銀行口座')) settings.defaultAccount = s.defaultAccount;
             if (s && typeof s.appTitle === 'string' && s.appTitle.trim()) settings.appTitle = s.appTitle.trim().slice(0, 40);
             if (s && Number.isInteger(s.fiscalStartMonth) && s.fiscalStartMonth >= 1 && s.fiscalStartMonth <= 12) {
                 settings.fiscalStartMonth = s.fiscalStartMonth;
@@ -3336,7 +3390,7 @@ ${fyLabel(cutoff - 1)}以前の
                     const parsed = JSON.parse(text);
                     if (!Array.isArray(parsed) && !(parsed && typeof parsed === 'object' && Array.isArray(parsed.transactions))) throw new Error('format');
                     // 設定はいったん最初の状態に戻してから、バックアップの設定を反映する
-                    settings = { fiscalStartMonth: 4, categories: null, appTitle: DEFAULT_APP_TITLE };
+                    settings = DEFAULT_SETTINGS();
 
                     if (Array.isArray(parsed)) {
                         // Old Version (Array format)
@@ -3365,6 +3419,7 @@ ${fyLabel(cutoff - 1)}以前の
                     document.getElementById('filter-category').value = 'all';
                     saveLocalData();
                     applyAppTitle();
+                    applyDefaultAccount();
                     document.getElementById('fy-start-month').value = settings.fiscalStartMonth;
                     updateCategoryOptions();
                     renderCategorySettings();
