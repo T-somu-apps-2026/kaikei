@@ -334,7 +334,15 @@
             <!-- 支出明細一覧（証憑チェック用） -->
             <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm page-break-before">
                 <h3 class="font-bold text-slate-800 border-b pb-3 mb-2 flex items-center gap-2"><i class="fa-solid fa-list-check text-emerald-600"></i><span id="audit-title">支出明細一覧（証憑チェック用）</span></h3>
-                <p class="text-xs text-slate-500 mb-3">通常の支出と、仮払いで精算した明細を、日付順にすべて並べています。監査のときは、証憑（領収書・出金伝票・支払証明書）と1行ずつ照らし合わせて「確認」欄にチェックしてください。</p>
+                <div class="flex flex-wrap items-center gap-2 mb-2 no-print">
+                    <span class="text-xs text-slate-500">並び順:</span>
+                    <select id="audit-order" onchange="renderAuditList()" class="px-2 py-1 border rounded-lg text-xs bg-white">
+                        <option value="no">証憑番号順</option>
+                        <option value="date">日付順</option>
+                    </select>
+                </div>
+                <div id="audit-warn" class="hidden mb-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"></div>
+                <p class="text-xs text-slate-500 mb-3">通常の支出と、仮払いで精算した明細を、すべて並べています。監査のときは、証憑（領収書・出金伝票・支払証明書）と1行ずつ照らし合わせて「確認」欄にチェックしてください。</p>
                 <div class="overflow-x-auto">
                     <table class="w-full text-xs border-collapse">
                         <thead>
@@ -2018,7 +2026,7 @@ ${fyLabel(cutoff - 1)}以前の
             const rows = [];
             transactions.filter(t => t.type === 'expense' && fyOf(t.date) === selectedFY).forEach(t => {
                 const v = paymentVouchers.find(x => x.targetId === t.id && x.kind !== 'lost_receipt');
-                rows.push({ date: t.date, cat: t.category, desc: t.description, how: acctShort(t.method === '銀行口座' ? '銀行口座' : '現金'), amount: t.amount, ev: evidenceText(t.receiptNo, v, t.photo),
+                rows.push({ no: t.receiptNo || '', date: t.date, cat: t.category, desc: t.description, how: acctShort(t.method === '銀行口座' ? '銀行口座' : '現金'), amount: t.amount, ev: evidenceText(t.receiptNo, v, t.photo),
                     action: v ? '' : `<button onclick="openVoucherModal('${t.id}', 'ledger')" class="px-2 py-0.5 rounded border border-amber-300 text-amber-700 bg-white whitespace-nowrap">出金伝票を作成</button>` });
             });
             advances.forEach(adv => {
@@ -2026,7 +2034,7 @@ ${fyLabel(cutoff - 1)}以前の
                 (adv.items || []).forEach(it => {
                     const v = paymentVouchers.find(x => x.kind === 'lost_receipt' && x.targetId === it.id);
                     rows.push({
-                        date: it.date || adv.date, cat: it.category || '雑費',
+                        no: it.receiptNo || '', date: it.date || adv.date, cat: it.category || '雑費',
                         desc: `${it.description}${it.payee ? '（' + it.payee + '）' : ''}`,
                         how: `仮払（${adv.person} 様・${adv.date}）`,
                         amount: parseInt(it.amount, 10) || 0, ev: evidenceText(it.receiptNo, v, it.photo),
@@ -2035,7 +2043,34 @@ ${fyLabel(cutoff - 1)}以前の
                     });
                 });
             });
-            rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+            // 並び順：証憑番号順（番号のないものは最後に日付順）／日付順
+            const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+            const numOf = r => { const m = String(r.no).match(/\d+/); return m ? parseInt(m[0], 10) : null; };
+            const order = (document.getElementById('audit-order') || {}).value || 'no';
+            if (order === 'no') {
+                rows.sort((a, b) => {
+                    const na = numOf(a), nb = numOf(b);
+                    if (na === null && nb === null) return byDate(a, b);
+                    if (na === null) return 1;
+                    if (nb === null) return -1;
+                    return (na - nb) || String(a.no).localeCompare(String(b.no)) || byDate(a, b);
+                });
+            } else {
+                rows.sort(byDate);
+            }
+            // 番号の重複・抜けをチェック
+            const seen = {};
+            rows.forEach(r => { if (r.no) seen[r.no] = (seen[r.no] || 0) + 1; });
+            const dups = Object.keys(seen).filter(k => seen[k] > 1);
+            const nums = rows.map(numOf).filter(n => n !== null);
+            const gaps = [];
+            if (nums.length) { const mx = Math.max(...nums); for (let i = 1; i <= mx; i++) if (nums.indexOf(i) === -1) gaps.push(i); }
+            const warn = [];
+            if (dups.length) warn.push(`同じ証憑番号が複数あります: No.${dups.join('、No.')}`);
+            if (gaps.length) warn.push(`抜けている証憑番号があります: No.${gaps.slice(0, 20).join('、No.')}${gaps.length > 20 ? ' ほか' : ''}`);
+            const w = document.getElementById('audit-warn');
+            w.innerHTML = warn.join('<br>');
+            w.classList.toggle('hidden', warn.length === 0);
             let total = 0, missing = 0;
             rows.forEach(r => {
                 total += r.amount;
@@ -2047,7 +2082,7 @@ ${fyLabel(cutoff - 1)}以前の
                     <td class="py-1.5 px-2">${escHtml(r.desc)}</td>
                     <td class="py-1.5 px-2 text-slate-500">${escHtml(r.how)}</td>
                     <td class="py-1.5 px-2 text-right font-mono">¥${r.amount.toLocaleString()}</td>
-                    <td class="py-1.5 px-2 ${r.ev ? '' : 'text-rose-600 font-bold'}">${r.ev ? escHtml(r.ev) : '証憑なし'}</td>
+                    <td class="py-1.5 px-2 ${r.ev ? '' : 'text-rose-600 font-bold'}">${r.ev ? escHtml(r.ev) : '証憑なし'}${r.no && seen[r.no] > 1 ? ' <span class="text-rose-600 font-bold">（番号重複）</span>' : ''}</td>
                     <td class="py-1.5 px-2 text-center text-base">☐</td>
                     <td class="py-1.5 px-2 text-center no-print">${r.action || ''}</td>`;
                 body.appendChild(tr);
@@ -3248,7 +3283,7 @@ ${fyLabel(cutoff - 1)}以前の
                         <tr><th>仮払い</th><td>${fmtDate(adv.date)}　${escHtml(adv.person)} 様<br>${escHtml(adv.purpose)}（仮払額 ${yen(adv.amount)}）</td></tr>
                         <tr><th>理由</th><td>${escHtml(reason)}</td></tr>
                     </table>
-                    <div class="mt-4 text-xs">申請者（支払った人）: ${v.applicant ? `<span style="display:inline-block;min-width:11em;border-bottom:1px solid #475569;">${escHtml(v.applicant)}</span>` : blankLine}　㊞</div>
+                    <div class="mt-4 text-xs">申請者（支払った人）: ${v.applicant ? `<span style="display:inline-block;min-width:11em;border-bottom:1px solid #475569;">${escHtml(v.applicant)}</span>` : blankLine}</div>
                     <div class="mt-4 flex justify-end">
                         <table class="stamp-table text-[11px] border-collapse">
                             <tr><th>会長</th><th>監査</th><th>&nbsp;</th></tr>
