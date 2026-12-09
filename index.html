@@ -33,12 +33,15 @@
             th, td { border: 1px solid #000 !important; padding: 4px !important; }
             .page-break { page-break-after: always; }
             .ledger-table-wrap { display: block !important; }
+            .print-col { display: table-cell !important; }
+            .page-break-before { break-before: page; page-break-before: always; }
             .ledger-cards { display: none !important; }
             body.print-single > *:not(#single-print) { display: none !important; }
             body.print-single #single-print { display: block !important; }
             .cert { break-inside: avoid; page-break-inside: avoid; }
         }
         .print-only { display: none; }
+        .print-col { display: none; }
         #single-print { display: none; }
         .cert-table th, .cert-table td { border: 1px solid #475569; padding: 6px 8px; vertical-align: top; }
         .cert-table th { background: #f1f5f9; width: 7.5em; text-align: left; font-weight: 700; white-space: nowrap; }
@@ -267,6 +270,7 @@
                                 <th class="py-3 px-3 text-right">収入金額</th>
                                 <th class="py-3 px-3 text-right">支出金額</th>
                                 <th id="balance-header" class="py-3 px-3 text-right">残高</th>
+                                <th class="py-3 px-3 print-col">証憑</th>
                                 <th class="py-3 px-3 text-center no-print">領収書/伝票</th>
                                 <th class="py-3 px-3 text-center no-print">操作</th>
                             </tr>
@@ -324,6 +328,35 @@
                             <tbody id="summary-expense-tbody" class="divide-y divide-slate-100"></tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+
+            <!-- 支出明細一覧（証憑チェック用） -->
+            <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm page-break-before">
+                <h3 class="font-bold text-slate-800 border-b pb-3 mb-2 flex items-center gap-2"><i class="fa-solid fa-list-check text-emerald-600"></i><span id="audit-title">支出明細一覧（証憑チェック用）</span></h3>
+                <p class="text-xs text-slate-500 mb-3">通常の支出と、仮払いで精算した明細を、日付順にすべて並べています。監査のときは、証憑（領収書・出金伝票・支払証明書）と1行ずつ照らし合わせて「確認」欄にチェックしてください。</p>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs border-collapse">
+                        <thead>
+                            <tr class="border-b bg-slate-50 text-slate-500">
+                                <th class="py-2 px-2 text-left">日付</th>
+                                <th class="py-2 px-2 text-left">科目</th>
+                                <th class="py-2 px-2 text-left">摘要・支払先</th>
+                                <th class="py-2 px-2 text-left">支払区分</th>
+                                <th class="py-2 px-2 text-right">金額</th>
+                                <th class="py-2 px-2 text-left">証憑</th>
+                                <th class="py-2 px-2 text-center">確認</th>
+                            </tr>
+                        </thead>
+                        <tbody id="audit-tbody" class="divide-y divide-slate-100"></tbody>
+                        <tfoot>
+                            <tr class="border-t-2 font-bold">
+                                <td colspan="4" class="py-2 px-2 text-right">支出合計</td>
+                                <td id="audit-total" class="py-2 px-2 text-right font-mono">¥0</td>
+                                <td colspan="2" id="audit-note" class="py-2 px-2 text-[11px] font-normal text-slate-500"></td>
+                            </tr>
+                        </tfoot>
+                    </table>
                 </div>
             </div>
         </section>
@@ -1774,6 +1807,7 @@ ${fyLabel(cutoff - 1)}以前の
                     <td class="py-3 px-3 text-right font-mono font-medium text-emerald-600">${incomeCell}</td>
                     <td class="py-3 px-3 text-right font-mono font-medium text-rose-600">${expenseCell}</td>
                     <td class="py-3 px-3 text-right font-mono font-bold text-slate-700">${balanceCellHtml}</td>
+                    <td class="py-3 px-3 print-col text-xs">${escHtml(evidenceForEvent(e))}</td>
                     <td class="py-3 px-3 text-center no-print">${voucherBtn}</td>
                     <td class="py-3 px-3 text-center no-print">${deleteBtn}</td>
                 `;
@@ -1949,6 +1983,73 @@ ${fyLabel(cutoff - 1)}以前の
                 `;
                 expenseBody.appendChild(tr);
             });
+
+            renderAuditList();
+        }
+
+        // 証憑の表示（印刷・監査用の文字だけの形）
+        function evidenceText(receiptNo, voucher, photo) {
+            const parts = [];
+            if (receiptNo) parts.push('No.' + receiptNo);
+            if (voucher) parts.push(voucher.kind === 'lost_receipt' ? '支払証明書 ' + voucher.voucherNo : '出金伝票 ' + voucher.voucherNo);
+            if (photo) parts.push('写真');
+            return parts.join(' / ');
+        }
+
+        function evidenceForEvent(e) {
+            if (e.source === 'advance_item') {
+                const adv = advances.find(a => a.id === e.advId);
+                const it = adv && (adv.items || []).find(i => i.id === e.itemId);
+                const v = paymentVouchers.find(x => x.kind === 'lost_receipt' && x.targetId === e.itemId);
+                return it ? evidenceText(it.receiptNo, v, it.photo) : '';
+            }
+            if (e.source === 'ledger' && e.raw) {
+                const v = paymentVouchers.find(x => x.targetId === e.raw.id && x.kind !== 'lost_receipt');
+                return evidenceText(e.raw.receiptNo, v, e.raw.photo);
+            }
+            return '';
+        }
+
+        function renderAuditList() {
+            const body = document.getElementById('audit-tbody');
+            body.innerHTML = '';
+            document.getElementById('audit-title').textContent = `${fyLabel(selectedFY)} 支出明細一覧（証憑チェック用）`;
+            const rows = [];
+            transactions.filter(t => t.type === 'expense' && fyOf(t.date) === selectedFY).forEach(t => {
+                const v = paymentVouchers.find(x => x.targetId === t.id && x.kind !== 'lost_receipt');
+                rows.push({ date: t.date, cat: t.category, desc: t.description, how: acctShort(t.method === '銀行口座' ? '銀行口座' : '現金'), amount: t.amount, ev: evidenceText(t.receiptNo, v, t.photo) });
+            });
+            advances.forEach(adv => {
+                if (adv.status === 'unsettled' || fyOf(adv.date) !== selectedFY) return;
+                (adv.items || []).forEach(it => {
+                    const v = paymentVouchers.find(x => x.kind === 'lost_receipt' && x.targetId === it.id);
+                    rows.push({
+                        date: it.date || adv.date, cat: it.category || '雑費',
+                        desc: `${it.description}${it.payee ? '（' + it.payee + '）' : ''}`,
+                        how: `仮払（${adv.person} 様・${adv.date}）`,
+                        amount: parseInt(it.amount, 10) || 0, ev: evidenceText(it.receiptNo, v, it.photo)
+                    });
+                });
+            });
+            rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+            let total = 0, missing = 0;
+            rows.forEach(r => {
+                total += r.amount;
+                if (!r.ev) missing++;
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="py-1.5 px-2 font-mono whitespace-nowrap">${r.date}</td>
+                    <td class="py-1.5 px-2">${escHtml(r.cat)}</td>
+                    <td class="py-1.5 px-2">${escHtml(r.desc)}</td>
+                    <td class="py-1.5 px-2 text-slate-500">${escHtml(r.how)}</td>
+                    <td class="py-1.5 px-2 text-right font-mono">¥${r.amount.toLocaleString()}</td>
+                    <td class="py-1.5 px-2 ${r.ev ? '' : 'text-rose-600 font-bold'}">${r.ev ? escHtml(r.ev) : '証憑なし'}</td>
+                    <td class="py-1.5 px-2 text-center text-base">☐</td>`;
+                body.appendChild(tr);
+            });
+            if (rows.length === 0) body.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-400">この年度の支出はありません。</td></tr>';
+            document.getElementById('audit-total').textContent = `¥${total.toLocaleString()}`;
+            document.getElementById('audit-note').textContent = `${rows.length}件${missing ? `（うち証憑なし ${missing}件）` : ''}`;
         }
 
         /* --- Advances & Settlements Logic --- */
