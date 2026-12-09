@@ -346,6 +346,7 @@
                                 <th class="py-2 px-2 text-right">金額</th>
                                 <th class="py-2 px-2 text-left">証憑</th>
                                 <th class="py-2 px-2 text-center">確認</th>
+                                <th class="py-2 px-2 text-center no-print">書類</th>
                             </tr>
                         </thead>
                         <tbody id="audit-tbody" class="divide-y divide-slate-100"></tbody>
@@ -353,7 +354,7 @@
                             <tr class="border-t-2 font-bold">
                                 <td colspan="4" class="py-2 px-2 text-right">支出合計</td>
                                 <td id="audit-total" class="py-2 px-2 text-right font-mono">¥0</td>
-                                <td colspan="2" id="audit-note" class="py-2 px-2 text-[11px] font-normal text-slate-500"></td>
+                                <td colspan="3" id="audit-note" class="py-2 px-2 text-[11px] font-normal text-slate-500"></td>
                             </tr>
                         </tfoot>
                     </table>
@@ -2017,7 +2018,8 @@ ${fyLabel(cutoff - 1)}以前の
             const rows = [];
             transactions.filter(t => t.type === 'expense' && fyOf(t.date) === selectedFY).forEach(t => {
                 const v = paymentVouchers.find(x => x.targetId === t.id && x.kind !== 'lost_receipt');
-                rows.push({ date: t.date, cat: t.category, desc: t.description, how: acctShort(t.method === '銀行口座' ? '銀行口座' : '現金'), amount: t.amount, ev: evidenceText(t.receiptNo, v, t.photo) });
+                rows.push({ date: t.date, cat: t.category, desc: t.description, how: acctShort(t.method === '銀行口座' ? '銀行口座' : '現金'), amount: t.amount, ev: evidenceText(t.receiptNo, v, t.photo),
+                    action: v ? '' : `<button onclick="openVoucherModal('${t.id}', 'ledger')" class="px-2 py-0.5 rounded border border-amber-300 text-amber-700 bg-white whitespace-nowrap">出金伝票を作成</button>` });
             });
             advances.forEach(adv => {
                 if (adv.status === 'unsettled' || fyOf(adv.date) !== selectedFY) return;
@@ -2027,7 +2029,9 @@ ${fyLabel(cutoff - 1)}以前の
                         date: it.date || adv.date, cat: it.category || '雑費',
                         desc: `${it.description}${it.payee ? '（' + it.payee + '）' : ''}`,
                         how: `仮払（${adv.person} 様・${adv.date}）`,
-                        amount: parseInt(it.amount, 10) || 0, ev: evidenceText(it.receiptNo, v, it.photo)
+                        amount: parseInt(it.amount, 10) || 0, ev: evidenceText(it.receiptNo, v, it.photo),
+                        action: v ? `<button onclick="viewCertificate('${v.id}')" class="px-2 py-0.5 rounded border border-amber-300 text-amber-800 bg-amber-50 whitespace-nowrap">証明書を見る</button>`
+                                  : `<button onclick="openLostModal('${adv.id}', '${it.id}')" class="px-2 py-0.5 rounded border border-amber-300 text-amber-700 bg-white whitespace-nowrap">支払証明書を作成</button>`
                     });
                 });
             });
@@ -2044,10 +2048,11 @@ ${fyLabel(cutoff - 1)}以前の
                     <td class="py-1.5 px-2 text-slate-500">${escHtml(r.how)}</td>
                     <td class="py-1.5 px-2 text-right font-mono">¥${r.amount.toLocaleString()}</td>
                     <td class="py-1.5 px-2 ${r.ev ? '' : 'text-rose-600 font-bold'}">${r.ev ? escHtml(r.ev) : '証憑なし'}</td>
-                    <td class="py-1.5 px-2 text-center text-base">☐</td>`;
+                    <td class="py-1.5 px-2 text-center text-base">☐</td>
+                    <td class="py-1.5 px-2 text-center no-print">${r.action || ''}</td>`;
                 body.appendChild(tr);
             });
-            if (rows.length === 0) body.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-400">この年度の支出はありません。</td></tr>';
+            if (rows.length === 0) body.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-400">この年度の支出はありません。</td></tr>';
             document.getElementById('audit-total').textContent = `¥${total.toLocaleString()}`;
             document.getElementById('audit-note').textContent = `${rows.length}件${missing ? `（うち証憑なし ${missing}件）` : ''}`;
         }
@@ -2215,8 +2220,8 @@ ${fyLabel(cutoff - 1)}以前の
                                 let certBtn = '';
                                 if (cert) {
                                     certBtn = `<button onclick="viewCertificate('${cert.id}')" class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-200"><i class="fa-solid fa-file-signature mr-1"></i>支払証明書あり（見る・印刷）</button>`;
-                                } else if (!it.receiptNo) {
-                                    certBtn = `<button onclick="openLostModal('${adv.id}', '${it.id}')" class="px-2 py-0.5 rounded bg-white text-amber-700 border border-amber-300 hover:bg-amber-50"><i class="fa-solid fa-plus mr-1"></i>レシート紛失の証明書</button>`;
+                                } else {
+                                    certBtn = `<button onclick="openLostModal('${adv.id}', '${it.id}')" class="px-2 py-0.5 rounded bg-white text-amber-700 border border-amber-300 hover:bg-amber-50"><i class="fa-solid fa-plus mr-1"></i>レシートがないとき：支払証明書を作成</button>`;
                                 }
                                 return `
                                 <div class="py-1.5 text-slate-700">
@@ -2660,7 +2665,8 @@ ${fyLabel(cutoff - 1)}以前の
                 </div>
                 </div>
                 <div class="es-deleted-note hidden text-rose-700 font-bold py-1">この明細（${escHtml(item.description || '新しい明細')} ¥${(parseInt(item.amount, 10) || 0).toLocaleString()}）を削除します</div>
-                <div class="text-right pt-1">
+                <div class="flex flex-wrap justify-end gap-2 pt-1">
+                    ${item.id && item.__advId ? certButtonForItem(item.__advId, item.id) : ''}
                     <button type="button" onclick="toggleEditItemDelete(this)" class="es-del-btn px-2 py-1 rounded border border-rose-200 bg-white text-rose-600 text-[11px] font-bold hover:bg-rose-50"><i class="fa-solid fa-trash mr-1"></i>この明細を削除</button>
                 </div>`;
         }
@@ -2672,6 +2678,14 @@ ${fyLabel(cutoff - 1)}以前の
             div.dataset.itemId = isNew ? '' : item.id;
             div.innerHTML = editItemRowHtml(item);
             document.getElementById('edit-settle-items-container').appendChild(div);
+        }
+
+        // 仮払いの明細ごとの「支払証明書」ボタン（あれば表示・なければ作成）
+        function certButtonForItem(advId, itemId) {
+            const cert = paymentVouchers.find(v => v.kind === 'lost_receipt' && v.targetId === itemId);
+            return cert
+                ? `<button type="button" onclick="viewCertificate('${cert.id}')" class="px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[11px] font-bold"><i class="fa-solid fa-file-signature mr-1"></i>支払証明書を見る</button>`
+                : `<button type="button" onclick="openLostModal('${advId}', '${itemId}')" class="px-2 py-1 rounded border border-amber-300 bg-white text-amber-700 text-[11px] font-bold"><i class="fa-solid fa-file-signature mr-1"></i>レシートがないとき：支払証明書</button>`;
         }
 
         function addEditItemRow() {
@@ -2718,7 +2732,7 @@ ${fyLabel(cutoff - 1)}以前の
             document.getElementById('edit-settle-reset-btn').classList.toggle('hidden', unsettled);
             const container = document.getElementById('edit-settle-items-container');
             container.innerHTML = '';
-            (adv.items || []).forEach(item => appendEditItemRow(item, false));
+            (adv.items || []).forEach(item => appendEditItemRow(Object.assign({ __advId: adv.id }, item), false));
             updateEditTotal();
 
             // History Display
