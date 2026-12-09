@@ -729,9 +729,12 @@
                 </div>
 
                 <div class="flex justify-between items-center pt-3 border-t">
+                    <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="deleteAdvance(document.getElementById('edit-settle-adv-id').value)" class="px-3 py-1.5 bg-white text-rose-600 border border-rose-200 rounded text-xs font-bold hover:bg-rose-50"><i class="fa-solid fa-trash-can mr-1"></i>仮払いを削除</button>
                     <button type="button" id="edit-settle-reset-btn" onclick="handleCancelAndResetSettle()" class="px-3 py-1.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-xs font-bold hover:bg-rose-100">
                         精算・現金受渡しを取り消す
                     </button>
+                    </div>
                     <div class="flex gap-2">
                         <button type="button" onclick="closeEditSettleModal()" class="px-4 py-2 border rounded text-xs font-semibold text-slate-600 hover:bg-slate-100">
                             閉じる
@@ -2069,6 +2072,7 @@ ${fyLabel(cutoff - 1)}以前の
                         <div class="flex items-center gap-2">
                             ${statusBadge}
                             <span class="text-base font-extrabold text-slate-800">仮払額: ¥${adv.amount.toLocaleString()}</span>
+                            <button onclick="deleteAdvance('${adv.id}')" class="text-slate-400 hover:text-rose-600 px-1.5 py-1 no-print" title="この仮払いを削除"><i class="fa-solid fa-trash-can"></i></button>
                         </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 text-xs no-print">
@@ -2301,6 +2305,26 @@ ${fyLabel(cutoff - 1)}以前の
             if (!confirm(`返金分 ${adv.refundAmount.toLocaleString()}円 を口座に入金しましたか？\n\n出納帳に「預け入れ（現金→口座）」を今日の日付で記録します。\n（日付が違う場合は、記録後に出納帳の鉛筆マークから直せます）`)) return;
             adv.refundDepositTxId = addDepositTx(adv, adv.refundAmount);
             saveLocalData();
+            renderAll();
+        }
+
+        // 入力間違いの仮払いを削除する
+        function deleteAdvance(advId) {
+            const adv = advances.find(a => a.id === advId);
+            if (!adv) return;
+            const lines = [`${adv.date}　${adv.person} 様（${adv.purpose}）`, `仮払額 ¥${adv.amount.toLocaleString()}`];
+            if (adv.status !== 'unsettled') lines.push(`使用明細 ${(adv.items || []).length}件（¥${(adv.totalUsed || 0).toLocaleString()}）`);
+            const depositTx = adv.refundDepositTxId && transactions.find(t => t.id === adv.refundDepositTxId);
+            let warn = '';
+            if (adv.status !== 'unsettled') warn += '\n※精算済みの仮払いです。使用明細・返金や追加支給の記録・支払証明書もすべて消え、出納帳から外れます。';
+            if (depositTx) warn += `\n※この返金の「口座への預け入れ」（¥${depositTx.amount.toLocaleString()}）も一緒に削除します。`;
+            if (!confirm(`この仮払いを削除しますか？\n\n${lines.join('\n')}\n${warn}\n\n削除すると元に戻せません。`)) return;
+            if (adv.status !== 'unsettled' && !confirm('精算済みのデータも含めて、本当に削除してよろしいですか？')) return;
+            advances = advances.filter(a => a.id !== advId);
+            paymentVouchers = paymentVouchers.filter(v => v.advId !== advId);
+            if (depositTx) transactions = transactions.filter(t => t.id !== depositTx.id);
+            saveLocalData();
+            closeEditSettleModal();
             renderAll();
         }
 
